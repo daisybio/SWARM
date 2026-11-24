@@ -209,7 +209,7 @@ const FIELD_INFO: Record<string, string> = {
   aucell_sponge: 'AUCell activity score for each SPONGE-inferred regulon/gene set in this cell.',
   'motif_*': 'chromVar accessibility deviation score for this transcription-factor motif family — higher values indicate greater predicted regulatory activity of that motif in this cell.',
 
-  regulatory_scores: 'Raw regulatory-network (TF-GRN/SPONGE) AUCell score most recently used to color the map.',
+  regulatory_scores: 'Raw regulatory-network (TF-GRN/SPONGE) AUCell score most recently used to color the map. Per spot: mean over the mapped cells (mass-normalised).',
   gene_expression: "Expression value of the currently selected gene, as last used to color the map.",
   tf_activity: 'Transcription-factor activity score (from motif/chromVar analysis) most recently used to color the map.',
   pathway_activity: 'Pathway activity score most recently used to color the map.',
@@ -326,7 +326,7 @@ const SCORE_INFO: Record<string, string> = {
 
   // Multiome, ChromVAR & TF Footprinting
   chromvar_motif_activity:
-    'Signac/chromVAR motif accessibility deviation z-score across JASPAR transcription factor binding sites, measuring chromatin accessibility enrichment relative to background peaks.',
+    'Signac/chromVAR motif accessibility deviation z-score across JASPAR transcription factor binding sites, measuring chromatin accessibility enrichment relative to background peaks. Per spot: the mean of the chromVAR scores of the cells mapped to that spot (weighted by the mapping, divided by the mapped mass of the spot), so spots with many cells are not inflated.',
   chromvar_moran:
     'Spatial autocorrelation of chromatin motif accessibility across the tissue using Moran\'s I.',
   diff_motif_activity:
@@ -385,6 +385,10 @@ const COLUMN_INFO: Record<string, string> = {
   cosine_similarity_std: 'Standard deviation of local cosine similarity across spatial spots.',
   ligand_receptor_morans: "Moran's R spatial autocorrelation for this ligand-receptor interaction across the tissue.",
   avg_diff: 'Average difference in motif accessibility deviation score between the comparison groups.',
+  motif: 'JASPAR motif id (MA...). The version after the dot is the JASPAR matrix version.',
+  tf: 'Transcription factor(s) the motif belongs to (JASPAR 2024 core, human).',
+  jaspar_family: 'JASPAR TF family of the motif (structural family of the DNA-binding domain).',
+  jaspar_class: 'JASPAR TF class of the motif (DNA-binding domain class).',
   pct_1: 'Percentage of cells in Group 1 with accessible signal for this feature.',
   pct_2: 'Percentage of cells in Group 2 with accessible signal for this feature.',
 };

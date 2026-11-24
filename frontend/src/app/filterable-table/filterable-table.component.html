@@ -21,7 +21,7 @@
           </th>
 
           <th *ngFor="let col of columns" class="other-col" (click)="toggleSort(col)"
-            [matTooltip]="infoService.getColumnInfo(col) || ''"
+            [matTooltip]="(isMergedAction(col) ? actionInfo(col) : '') || infoService.getColumnInfo(col) || ''"
             matTooltipPosition="above">
             <div class="th-content">
               <span class="col-title">{{ col | translate | async }}</span>
@@ -32,10 +32,10 @@
             </div>
           </th>
 
-          <th *ngFor="let action of availableActionColumns" class="action-col" [class.on-map]="shownOnMap?.action === action"
+          <!-- an action column with a data column of the same name (a score and its Show button) is merged into that data column -->
+          <th *ngFor="let action of separateActions()" class="action-col" [class.on-map]="shownOnMap?.action === action"
             [matTooltip]="actionInfo(action)" matTooltipPosition="above">
             {{ action === 'show_on_plot' ? 'Show on plot' : (action | translate | async) }}
-            <span *ngIf="shownOnMap?.action === action" class="on-map-badge">on map</span>
           </th>
         </tr>
       </thead>
@@ -73,10 +73,14 @@
           <td class="index-col" *ngIf="showIndexColumn" [title]="indexTitle(row.index)">{{ displayIndex(row.index) }}</td>
 
           <td *ngFor="let col of columns" class="other-col">
-            {{ displayNumeric(row[col]) }}
+            <ng-container *ngIf="isMergedAction(col); else plainValue">
+              <span class="merged-value" title="mean over cells">&#8709; {{ displayNumeric(row[col]) }}</span>
+              <button class="btn btn-pill merged-show" [class.active]="isShown(col, row)" (click)="onShowAction(col, row)">{{ isShown(col, row) ? 'On map' : 'Show' }}</button>
+            </ng-container>
+            <ng-template #plainValue>{{ displayNumeric(row[col]) }}</ng-template>
           </td>
 
-          <td *ngFor="let action of availableActionColumns" class="action-col">
+          <td *ngFor="let action of separateActions()" class="action-col">
             <!-- ChromVAR: Show button + checkbox for summing -->
             <ng-container *ngIf="action === 'chromvar_spot_scores'; else showBtn">
               <button class="btn btn-pill" [class.active]="isShown(action, row)" (click)="onShowAction(action, row)">{{ isShown(action, row) ? 'On map' : 'Show' }}</button>

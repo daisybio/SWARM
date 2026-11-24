@@ -90,6 +90,7 @@
             <mat-icon>help_outline</mat-icon>
           </button>
         </h4>
+        <p class="nhood-hint" *ngIf="nhoodEmpty">Click a cell on the map to see its neighborhood enrichment.</p>
         <div [id]="isCompare ? 'cluster-nhood-heatmap-compare' : 'cluster-nhood-heatmap'"
           style="width: 300px; height: 220px"></div>
       </div>

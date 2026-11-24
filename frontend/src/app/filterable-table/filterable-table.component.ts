@@ -533,6 +533,15 @@ export class FilterableTableComponent implements OnInit, OnChanges {
   }
 
   /** Hover text of an action column header (what the values on the map mean). */
+  /** Action columns that have a data column of the same name are drawn inside that column. */
+  isMergedAction(col: string): boolean {
+    return col !== 'show_on_plot' && col !== 'chromvar_spot_scores' && this.availableActionColumns.includes(col);
+  }
+
+  separateActions(): string[] {
+    return this.availableActionColumns.filter((a) => !(this.columns.includes(a) && this.isMergedAction(a)));
+  }
+
   actionInfo(action: string): string {
     const scoreKey: { [action: string]: string } = {
       ligand_receptor_cosine_similarity: 'cosine_similarity',

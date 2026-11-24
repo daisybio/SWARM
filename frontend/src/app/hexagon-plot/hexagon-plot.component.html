@@ -56,7 +56,7 @@
           <button *ngIf="compareMode" class="basic-button" id="live-corr-button" (click)="toggleLiveDrawer()"
             [class.active]="isLiveDrawerOpen" matTooltip="Toggle Live Correlation Side Drawer">
             <mat-icon style="color: black;">insights</mat-icon>
-            <span style="color: black; font-weight: 700; margin-left: 4px;">Show Correlation</span>
+            <span class="btn-label" style="color: black; font-weight: 700; margin-left: 4px;">Show Correlation</span>
           </button>
 
           <!-- Extent handling for the two maps: off = each fits its own section (default),
@@ -68,7 +68,7 @@
               ? 'Both maps use the same scale (sizes comparable). Click to fit each map to its own section.'
               : 'Each map is fitted to its own section. Click to draw both at the same scale.'">
             <mat-icon style="color: black;">straighten</mat-icon>
-            <span style="color: black; font-weight: 700; margin-left: 4px;">{{ compareSameScale ? 'Same scale: on' : 'Same scale: off' }}</span>
+            <span class="btn-label" style="color: black; font-weight: 700; margin-left: 4px;">{{ compareSameScale ? 'Same scale: on' : 'Same scale: off' }}</span>
           </button>
         </div>
       </div>
@@ -103,7 +103,7 @@
                 (clusterSelected)="selectCluster($event, false)" [clusterCellCount]="clusterCells.length"
                 [clusterCellTypes]="clusterCellTypes" [cellTypeProperty]="clusterCellTypeProperty"
                 [clusterCentralityAvg]="clusterCentralityAvg"
-                [colorScale]="colorScale"
+                [colorScale]="cellTypeColor(false)"
                 (metricSelected)="onFurtherAttributeSelected($event, false)"></app-cluster-info-panel>
 
               <app-co-occurrence-panel *ngIf="propertyAvailable('co_occurrence') && selectedView === 'leiden'" [isCompare]="false"
@@ -277,7 +277,7 @@
 
             <mat-tab label="Differential Motif Activity" [disabled]="!this.meta['diff_motif_activity_top_motifs']">
               <app-differential-motif-activity-panel
-                [topMotifs]="meta['diff_motif_activity_top_motifs']"></app-differential-motif-activity-panel>
+                [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"></app-differential-motif-activity-panel>
             </mat-tab>
 
             <mat-tab label="Footprints" [disabled]="footprintPlotUrls.length === 0 && availableMotifs.length === 0">
@@ -420,7 +420,7 @@
                   [availableClusterIds]="activeClusterValues(true)" (clusterSelected)="selectCluster($event, true)"
                   [clusterCellCount]="compareClusterCells.length" [clusterCellTypes]="compareClusterCellTypes"
                   [cellTypeProperty]="compareClusterCellTypeProperty"
-                  [clusterCentralityAvg]="compareClusterCentralityAvg" [colorScale]="colorScale"
+                  [clusterCentralityAvg]="compareClusterCentralityAvg" [colorScale]="cellTypeColor(true)"
                   (metricSelected)="onFurtherAttributeSelected($event, true)"></app-cluster-info-panel>
 
                 <app-co-occurrence-panel *ngIf="propertyAvailable('co_occurrence', true) && selectedCompareView === 'leiden'" [isCompare]="true"
@@ -589,7 +589,7 @@
 
               <mat-tab label="Differential Motif Activity" [disabled]="!this.metaCompare['diff_motif_activity_top_motifs']">
                 <app-differential-motif-activity-panel
-                  [topMotifs]="metaCompare['diff_motif_activity_top_motifs']"></app-differential-motif-activity-panel>
+                  [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"></app-differential-motif-activity-panel>
               </mat-tab>
 
               <mat-tab label="Footprints"

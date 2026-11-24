@@ -794,3 +794,16 @@ select {
   margin: 12px 0 4px;
 }
 
+
+// Compare mode: the toolbar under the map is only as wide as the map column, so the two compare-only buttons
+// show their icon only (their tooltip says what they do); the circles/hexagons toggle keeps its width.
+.compare-mode-toggles-divider {
+  #live-corr-button .btn-label,
+  #same-scale-button .btn-label {
+    display: none;
+  }
+  #live-corr-button,
+  #same-scale-button {
+    padding: 0 0.6rem;
+  }
+}

@@ -337,3 +337,7 @@ th.action-col.on-map { color: var(--swarm-primary); }
   background: var(--swarm-primary);
   color: #fff;
 }
+
+// score + Show button in one cell (mean over cells, then the button that draws it on the map)
+.merged-value { margin-right: 8px; white-space: nowrap; }
+.merged-show { padding: 1px 10px; font-size: 0.72rem; }

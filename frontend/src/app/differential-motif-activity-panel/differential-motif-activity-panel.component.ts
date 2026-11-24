@@ -49,12 +49,15 @@ export class DifferentialMotifActivityPanelComponent implements OnChanges {
    * Keys are `<grouping column>_<group>_vs_rest`; the grouping is derived from the key prefix, so no
    * extra API field is needed. Keys without a known column prefix are listed under their own entry. */
   @Input() topMotifs: { [comparisonKey: string]: TableData } | null | undefined = null;
+  /** Motif id (JASPAR, e.g. MA0081.3) -> TF and JASPAR family / class, from the ChromVAR table of the same dataset
+   * (`meta['chromvar_moranI']`). The diff-motif tables only carry the motif id; these columns are added next to it. */
+  @Input() motifInfo: { [motifId: string]: { TF?: string; JASPAR_family?: string; JASPAR_class?: string } } | null | undefined = null;
 
   groupings: DmaGrouping[] = [];
   selectedGrouping = '';
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (!changes['topMotifs']) return;
+    if (!changes['topMotifs'] && !changes['motifInfo']) return;
     const byCol = new Map<string, DmaGrouping>();
     for (const [key, table] of Object.entries(this.topMotifs ?? {})) {
       // longest matching column wins (leiden_niche_3_vs_rest -> leiden_niche, not leiden)
@@ -67,7 +70,7 @@ export class DifferentialMotifActivityPanelComponent implements OnChanges {
         byCol.set(col, g);
       }
       const group = col ? key.slice(col.length + 1) : key;
-      g.comparisons.push({ key, title: col ? group.replace(/_vs_rest$/, ' vs rest') : key, table });
+      g.comparisons.push({ key, title: col ? group.replace(/_vs_rest$/, ' vs rest') : key, table: this.withMotifInfo(table) });
     }
     const rank = (c: string) => {
       const i = DEFAULT_GROUPING_ORDER.indexOf(c);
@@ -75,9 +78,38 @@ export class DifferentialMotifActivityPanelComponent implements OnChanges {
     };
     // stable sort: default grouping first, the others keep the order of the data
     this.groupings = [...byCol.values()].sort((a, b) => rank(a.col) - rank(b.col));
+    // natural order inside a grouping (cluster 2 before cluster 10), not 0, 10, 11, 1, 2 ...
+    for (const g of this.groupings) {
+      g.comparisons.sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }));
+    }
     if (!this.groupings.some(g => g.col === this.selectedGrouping)) {
       this.selectedGrouping = this.groupings[0]?.col ?? '';
     }
+  }
+
+  /** Adds TF / JASPAR family / JASPAR class columns right after the `motif` column (when the ChromVAR table knows it). */
+  private withMotifInfo(table: TableData): TableData {
+    const info = this.motifInfo;
+    if (!info || Array.isArray(table) || !table['motif']) return table;
+    const motifCol = table['motif'];
+    const extra: { [col: string]: { [index: string]: string | number } } = { TF: {}, JASPAR_family: {}, JASPAR_class: {} };
+    let any = false;
+    for (const row of Object.keys(motifCol)) {
+      const m = info[String(motifCol[row])];
+      if (!m) continue;
+      any = true;
+      extra['TF'][row] = m.TF ?? '';
+      extra['JASPAR_family'][row] = m.JASPAR_family ?? '';
+      extra['JASPAR_class'][row] = m.JASPAR_class ?? '';
+    }
+    if (!any) return table;
+    const out: { [col: string]: { [index: string]: string | number } } = {};
+    for (const [col, values] of Object.entries(table)) {
+      if (col === 'TF' || col === 'JASPAR_family' || col === 'JASPAR_class') continue;
+      out[col] = values;
+      if (col === 'motif') Object.assign(out, extra);
+    }
+    return out;
   }
 
   get currentGrouping(): DmaGrouping | undefined {

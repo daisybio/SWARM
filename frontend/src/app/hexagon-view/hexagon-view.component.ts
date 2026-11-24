@@ -421,6 +421,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .on('zoom', (event) => {
           this.g.attr('transform', event.transform.toString());
           this.currentTransform = event.transform;
+          this.updateScaleBar();
         });
 
       (svgSel as any).call(zoomBehavior);
@@ -431,8 +432,38 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       // freshly-fitted projection for the new dataset gets viewed through a stale camera position.
       (svgSel as any).call(zoomBehavior.transform, d3.zoomIdentity);
       this.currentTransform = d3.zoomIdentity;
+      this.updateScaleBar();
   
     });
+  }
+
+  /**
+   * Scale ruler (Xenium only: its data units are microns). A fixed inset in the <svg> (not in the zoomed
+   * group) whose length follows the current zoom: a round number of microns (1/2/5 x 10^n) that is about
+   * 200 units long, labelled with its size.
+   */
+  private updateScaleBar(): void {
+    if (!this.svg) return;
+    const ctx = this.lastRenderCtx;
+    const proj = this.currentProjection as any;
+    const sel = this.svg.selectAll<SVGGElement, unknown>('g.scale-bar').data(ctx?.isXenium && proj ? [null] : []);
+    sel.exit().remove();
+    if (!ctx?.isXenium || !proj) return;
+    const pxPerMicron = proj.scale() * this.currentTransform.k;
+    if (!(pxPerMicron > 0)) return;
+    const raw = 200 / pxPerMicron;
+    const pow = Math.pow(10, Math.floor(Math.log10(raw)));
+    const m = raw / pow;
+    const micron = (m >= 5 ? 5 : m >= 2 ? 2 : 1) * pow;
+    const len = micron * pxPerMicron;
+    const g = sel.enter().append('g').attr('class', 'scale-bar').attr('pointer-events', 'none').merge(sel as any);
+    g.attr('transform', 'translate(30,960)');
+    g.selectAll('line').data([null]).join('line')
+      .attr('x1', 0).attr('x2', len).attr('y1', 0).attr('y2', 0)
+      .attr('stroke', '#222').attr('stroke-width', 4).attr('vector-effect', 'non-scaling-stroke');
+    g.selectAll('text').data([null]).join('text')
+      .attr('x', 0).attr('y', -10).attr('font-size', 26).attr('font-weight', 600).attr('fill', '#222')
+      .text(micron >= 1000 ? `${micron / 1000} mm` : `${micron} µm`);
   }
 
   public renderHexagons(ctx: HexagonRenderContext): void {
@@ -453,6 +484,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       );
 
     this.currentProjection = projection;
+    this.updateScaleBar();
     // Spot geometry is rebuilt from centers + the measured spacing of the FULL dataset (the
     // Xenium base layer is downsampled, its spacing would be meaningless).
     const layout = measureSpotLayout(ownFeatures);

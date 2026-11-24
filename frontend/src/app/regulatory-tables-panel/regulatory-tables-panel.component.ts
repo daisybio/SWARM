@@ -336,7 +336,7 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   }
 
   get primarySelectedItem(): string | null {
-    return this.selectedItemMap[this.activeConfig.primary.view];
+    return this.unquoted(this.selectedItemMap[this.activeConfig.primary.view]);
   }
 
   get secondaryData(): TableData {
@@ -363,7 +363,12 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
 
   get secondarySelectedItem(): string | null {
     const secondary = this.activeConfig.secondary;
-    return secondary ? this.selectedItemMap[secondary.view] : null;
+    return secondary ? this.unquoted(this.selectedItemMap[secondary.view]) : null;
+  }
+
+  /** Index values can arrive wrapped in quotes (e.g. "COL3A1^ITGA10_ITGB1"); show them bare. */
+  private unquoted(v: string | null | undefined): string | null {
+    return typeof v === 'string' ? v.replace(/^["']+|["']+$/g, '') : (v ?? null);
   }
 
   private headingFor(table: RegulatoryTableConfig): string {

@@ -65,6 +65,8 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 const EMPTY_DGEA_LEVELS: string[] = [];
 const EMPTY_DGEA_COMPARISONS: { [key: string]: any } = {};
 const EMPTY_TABLE_DATA: TableData = {};
+/** Stable empty list for a bound getter: a fresh [] on every change-detection pass changes the child's input each time. */
+const EMPTY_CLUSTER_VALUES: (string | number)[] = [];
 /** Per-spot columns that hold a cell type, in order of preference (first one the dataset has wins). */
 const CELL_TYPE_PROPERTIES = ['cell_type', 'tangram_ct', 'c2l_top_coarse'];
 /** Property names that denote a clustering / label: integer codes in such a column are categories. */
@@ -1838,6 +1840,28 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         // drop the memoized per-cell scans.
         this.featureDataVersion++;
 
+        // The selections of the previous dataset must not leak into this one (a co-occurrence interval 48 from a
+        // dataset with 49 intervals, DGEA groups or a cluster named after the old dataset's cell types).
+        if (compare) {
+          this.selectedIntervalCompare = 0;
+          this.selectedDgeaGroup1Compare = null;
+          this.selectedDgeaGroup2Compare = null;
+          this.dgeaVsAllCompare = false;
+          this.selectedClusterCompare = null;
+          this.compareClusterCells = [];
+          this.compareClusterCellTypes = [];
+          this.selectedCellCompare = null;
+        } else {
+          this.selectedInterval = 0;
+          this.selectedDgeaGroup1 = null;
+          this.selectedDgeaGroup2 = null;
+          this.dgeaVsAll = false;
+          this.selectedCluster = null;
+          this.clusterCells = [];
+          this.clusterCellTypes = [];
+          this.selectedCell = null;
+        }
+
         if (data.meta) {
           // save all features for potential downsampling in Xenium datasets
           if (!compare) {
@@ -2678,6 +2702,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (view === 'leiden') {
       return compare ? this.availableClusterIdsCompare : this.availableClusterIds;
     }
+    // A continuous colouring (gene expression, scores, ...) has no clusters: listing its distinct values gave one entry
+    // per cell (9,819 options on the 186k-cell PDX set) and took seconds.
+    if (!this.isActiveCategorical(compare)) return EMPTY_CLUSTER_VALUES;
     // All cells, so rare values missing from the downsampled Xenium overview are still listed.
     const features = this.allMapCells(compare) || [];
     // Memoized: bound to an @Input() in the template, so a fresh array on every change-detection
@@ -2696,6 +2723,36 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     return result;
   }
 
+
+  private cellTypeColorCache: Array<{ features: CellFeature[]; property: string; version: number; fn: (v: string) => string } | undefined> = [undefined, undefined];
+
+  /**
+   * Colour function for the Cell Type Distribution list of the Cluster panel. It follows the colours of
+   * the cell-type attribute itself (same algorithm as when the map is coloured by it), not whatever
+   * the map currently draws. The returned function is cached so the input binding stays stable.
+   */
+  cellTypeColor(compare: boolean): (v: string) => string {
+    const features = (compare ? this.compareFeatures : this.features) || [];
+    const property = compare ? this.compareClusterCellTypeProperty : this.clusterCellTypeProperty;
+    const slot = compare ? 1 : 0;
+    const hit = this.cellTypeColorCache[slot];
+    if (hit && hit.features === features && hit.property === property && hit.version === this.featureDataVersion) return hit.fn;
+    let fn: (v: string) => string = this.colorScale;
+    if (property) {
+      const values = new Set<string>();
+      for (const f of features) {
+        const raw = (f.properties as any)?.[property];
+        if (raw !== undefined && raw !== null && raw !== '') values.add(String(raw));
+      }
+      const domain = this.sortCategoriesMeaningfully([...values]);
+      const generated = globalCategoryColors(domain, d3.schemeSet2);
+      const own = ((compare ? this.metaCompare : this.meta) as any)?.['category_colors']?.[property] as Record<string, string> | undefined;
+      const map = new Map(domain.map((c, i) => [c, own?.[c] ?? generated[i]]));
+      fn = (v: string) => map.get(String(v)) ?? this.colorScale(v);
+    }
+    this.cellTypeColorCache[slot] = { features, property, version: this.featureDataVersion, fn };
+    return fn;
+  }
 
   private getViewVariablesToUpdate(containerName: string) {
     const isMainView = containerName === '#hexbin';
@@ -2924,7 +2981,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   public updateSubgraphGenie3(compare: boolean = false): void {
-    const token = this.nextRequestToken('genie3');
+    const tokenKey = compare ? 'genie3_compare' : 'genie3';
+    const token = this.nextRequestToken(tokenKey);
     console.log('Updating AUCELL graph for TF-GRN...');
     compare ? this.isLoadingGenie3Compare = true : this.isLoadingGenie3 = true;
     const geneSet = compare ? this.selectedGeneSetGenie3Compare : this.selectedGeneSetGenie3;
@@ -2947,7 +3005,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       )
       .subscribe({
         next: (res) => {
-          if (token !== this.requestTokens['genie3']) {
+          if (token !== this.requestTokens[tokenKey]) {
             compare ? this.isLoadingGenie3Compare = false : this.isLoadingGenie3 = false;
             this.checkInitializationComplete(compare);
             return;
@@ -2994,7 +3052,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           }
         },
         error: (err) => {
-          if (token !== this.requestTokens['genie3']) {
+          if (token !== this.requestTokens[tokenKey]) {
             compare ? this.isLoadingGenie3Compare = false : this.isLoadingGenie3 = false;
             this.checkInitializationComplete(compare);
             return;
@@ -3302,7 +3360,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     const datasetId = compare ? this.selectedDatasetCompare?.id : this.selectedDataset?.id;
     const geneSet = compare ? this.selectedGeneSetSpongeCompare : this.selectedGeneSetSponge;
 
-    const token = this.nextRequestToken('sponge');
+    const tokenKey = compare ? 'sponge_compare' : 'sponge';
+    const token = this.nextRequestToken(tokenKey);
     console.log('Updating AUCELL graph for Sponge...');
     d3.select(graphContainerId).selectAll('*').remove();
 
@@ -3321,7 +3380,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       )
       .subscribe({
         next: (res) => {
-          if (token !== this.requestTokens['sponge']) {
+          if (token !== this.requestTokens[tokenKey]) {
             compare ? this.isLoadingSpongeCompare = false : this.isLoadingSponge = false;
             this.checkInitializationComplete(compare);
             return;
@@ -3375,7 +3434,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           }
         },
         error: (err) => {
-          if (token !== this.requestTokens['sponge']) {
+          if (token !== this.requestTokens[tokenKey]) {
             compare ? this.isLoadingSpongeCompare = false : this.isLoadingSponge = false;
             this.checkInitializationComplete(compare);
             return;
@@ -3749,6 +3808,13 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
 
+  /** A spot click updates the Cell / Cluster Information panels in place; it only jumps to one of them when the
+   * user is on some other tab. Already on either of the two: stay (a click used to switch between them). */
+  private isOnCellOrClusterTab(compare: boolean): boolean {
+    const label = (compare ? this.activeTabLabelCompare : this.activeTabLabel) ?? '';
+    return label === 'Cell Information' || label === 'Cluster Information';
+  }
+
   public displayCellDetails(cell: CellFeature, compare: boolean = false): void {
     if (!compare) {
       // 1. Always select the clicked cell
@@ -3786,11 +3852,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       if (isCategorical && clusterValue !== null) {
         // Outline entire cluster (thin) + clicked cell (thick)
         this.mainView?.extendCluster(clusterValue);
-        this.jumpToTab(this.tabGroup, this.clusterInfoTab);
+        if (!this.isOnCellOrClusterTab(false)) this.jumpToTab(this.tabGroup, this.clusterInfoTab);
       } else {
         // Outline only clicked cell (thick)
         this.mainView?.resetClusterExtension();
-        this.jumpToTab(this.tabGroup, this.cellInfoTab);
+        if (!this.isOnCellOrClusterTab(false)) this.jumpToTab(this.tabGroup, this.cellInfoTab);
       }
     } else {
       // 1. Always select the clicked cell in compare view
@@ -3832,11 +3898,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       if (isCategorical && clusterValue !== null) {
         // Outline entire cluster (thin) + clicked cell (thick)
         this.compareView?.extendCluster(clusterValue);
-        this.jumpToTab(this.tabGroupCompare, this.clusterInfoTabCompare);
+        if (!this.isOnCellOrClusterTab(true)) this.jumpToTab(this.tabGroupCompare, this.clusterInfoTabCompare);
       } else {
         // Outline only clicked cell (thick)
         this.compareView?.resetClusterExtension();
-        this.jumpToTab(this.tabGroupCompare, this.cellInfoTabCompare);
+        if (!this.isOnCellOrClusterTab(true)) this.jumpToTab(this.tabGroupCompare, this.cellInfoTabCompare);
       }
     }
   }
@@ -5881,6 +5947,24 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
   /** The exact features the last Spatial Correlation sync pinned for the drawer, per side (see fetchAndUpdate). */
   private spatialSyncPins: { main?: { id: string; name: string }; compare?: { id: string; name: string } } = {};
+
+  /** Motif id -> TF / JASPAR family / class, from the ChromVAR table of the side's metadata (memoized: it is an
+   * @Input() of the diff-motif panel, see memo()). */
+  public motifInfo(compare: boolean = false): { [motifId: string]: { TF?: string; JASPAR_family?: string; JASPAR_class?: string } } | null {
+    const table = (compare ? this.metaCompare : this.meta)?.['chromvar_moranI'];
+    return this.memo(`motifInfo:${compare}`, [table], () => {
+      if (!table || typeof table !== 'object' || !table['motif_id']) return null;
+      const out: { [motifId: string]: { TF?: string; JASPAR_family?: string; JASPAR_class?: string } } = {};
+      for (const row of Object.keys(table['motif_id'])) {
+        out[String(table['motif_id'][row])] = {
+          TF: table['TF']?.[row],
+          JASPAR_family: table['JASPAR_family']?.[row],
+          JASPAR_class: table['JASPAR_class']?.[row],
+        };
+      }
+      return out;
+    });
+  }
 
   /** A Spatial Correlation feature stored in an obsm table that the map has no dedicated view for. */
   private isGenericObsmFeature(feat: any): boolean {

@@ -139,6 +139,7 @@ body {
 /* Spot-shape selector under the map: compact segmented control, same height/rhythm as the
    neighbouring toolbar buttons (30px, 0.5rem margin, 8px radius). */
 .spot-shape-toggle.mat-button-toggle-group {
+  flex-shrink: 0;
   --mat-standard-button-toggle-height: 30px;
   --mat-standard-button-toggle-shape: 8px;
   --mat-standard-button-toggle-text-color: var(--swarm-text);

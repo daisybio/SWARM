@@ -90,11 +90,15 @@ export class ClusterInfoPanelComponent {
    * parameters rather than @Input()s, since it's invoked imperatively right after the parent
    * mutates its own state, in the same tick Angular's own change-detection hasn't run yet.
    */
+  /** true while no cell is selected, so the heatmap is empty and a hint is shown instead */
+  public nhoodEmpty = true;
+
   public renderNhoodHeatmap(leiden: string | number | null | undefined, leidenClusterAnnotations: Record<string, any> | undefined): void {
     const clusterAnnotation = leiden === null || leiden === undefined ? null : leidenClusterAnnotations?.[String(leiden)];
     const enrichment = clusterAnnotation?.neighborhood_enrichment;
     const containerId = this.isCompare ? 'cluster-nhood-heatmap-compare' : 'cluster-nhood-heatmap';
 
+    this.nhoodEmpty = !enrichment || !Array.isArray(enrichment);
     if (!enrichment || !Array.isArray(enrichment)) return;
 
     const n = enrichment.length;
