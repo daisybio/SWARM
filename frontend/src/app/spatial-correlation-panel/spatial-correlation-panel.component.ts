@@ -18,6 +18,28 @@ export interface SpatialFeature {
   name: string;
   category: string;
   symbol?: string;
+  /** Human-readable category ("TF-GRN VIPER", "ChromVAR motif", ...). */
+  label?: string;
+  /** For features stored in an obsm table: the table and the column inside it. */
+  obsm_key?: string;
+  column?: string;
+}
+
+/** One row of the category overview the matrix endpoint returns. */
+export interface CategorySummary {
+  category: string;
+  label: string;
+  n_total: number;
+  n_shown: number;
+  default: boolean;
+}
+
+/** A feature found by the search box. */
+export interface FeatureHit {
+  id: string;
+  name: string;
+  category: string;
+  label: string;
 }
 
 export interface PairScatterData {
@@ -80,18 +102,28 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   matrixError = '';
   features: SpatialFeature[] = [];
 
-  // On-demand gene correlation
-  geneSearchQuery = '';
-  geneSuggestions: string[] = [];
-  selectedGenes: string[] = [];
+  // Which features are in the heatmap: the dataset's feature categories (the backend shows the most
+  // variable `perCategory` of each), plus whatever the user added through the search box.
+  categories: CategorySummary[] = [];
+  /** Categories the user switched on (true) or off (false); the others keep the backend default. */
+  categoryOverride: { [category: string]: boolean } = {};
+  perCategory = 25;
+  readonly perCategoryOptions = [10, 25, 50, 100];
+  readonly maxAddedFeatures = 60;
 
-  isSearchingGenes = false;
-  geneSearchError = '';
+  featureSearchQuery = '';
+  featureSuggestions: FeatureHit[] = [];
+  addedFeatures: FeatureHit[] = [];
+  isSearchingFeatures = false;
+  featureSearchError = '';
+
+  /** "i|j" -> reason, for the dependent pairs the backend reports. */
+  private dependentPairs = new Map<string, string>();
 
   private matrixSubscription?: Subscription;
-  private geneSearchSubscription?: Subscription;
+  private featureSearchSubscription?: Subscription;
   private matrixRequestId = 0;
-  private geneSearchRequestId = 0;
+  private featureSearchRequestId = 0;
 
   selectedPairIndices: { i: number; j: number } | null = null;
   selectedFeatureA: SpatialFeature | null = null;
@@ -103,93 +135,115 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
 
   constructor(private http: HttpClient) { }
 
-  searchGenes(): void {
-    const query = this.geneSearchQuery.trim();
+  /** Search every feature of the dataset (genes, TF scores, motifs, pathways, cell types, ...). */
+  searchFeatures(): void {
+    const query = this.featureSearchQuery.trim();
 
-    this.geneSearchSubscription?.unsubscribe();
-    const requestId = ++this.geneSearchRequestId;
+    this.featureSearchSubscription?.unsubscribe();
+    const requestId = ++this.featureSearchRequestId;
 
-    this.geneSuggestions = [];
-    this.geneSearchError = '';
+    this.featureSuggestions = [];
+    this.featureSearchError = '';
 
     if (!this.datasetId || !query) {
-      this.isSearchingGenes = false;
+      this.isSearchingFeatures = false;
       return;
     }
 
     const datasetId = this.datasetId;
-    this.isSearchingGenes = true;
+    this.isSearchingFeatures = true;
 
-    const params = new HttpParams()
-      .set('q', query)
-      .set('limit', '20');
+    const params = new HttpParams().set('q', query).set('limit', '30');
 
-    this.geneSearchSubscription = this.http.get<{
-      genes: string[];
-      total: number;
-    }>(
-      `/api/datasets/${encodeURIComponent(datasetId)}/correlation_genes`,
+    this.featureSearchSubscription = this.http.get<{ features: FeatureHit[]; total: number }>(
+      `/api/datasets/${encodeURIComponent(datasetId)}/correlation_features`,
       { params, withCredentials: true }
     ).subscribe({
       next: res => {
-        if (requestId !== this.geneSearchRequestId ||
-          datasetId !== this.datasetId) return;
-
-        this.geneSuggestions = res.genes.filter(
-          gene => !this.selectedGenes.includes(gene)
-        );
-
-        this.isSearchingGenes = false;
+        if (requestId !== this.featureSearchRequestId || datasetId !== this.datasetId) return;
+        this.featureSuggestions = res.features.filter(f => !this.isAdded(f.id));
+        if (!this.featureSuggestions.length) this.featureSearchError = `No feature matches "${query}".`;
+        this.isSearchingFeatures = false;
       },
       error: err => {
-        if (requestId !== this.geneSearchRequestId) return;
-
-        console.error('Gene search failed:', err);
-        this.geneSearchError = 'Gene search failed.';
-        this.isSearchingGenes = false;
+        if (requestId !== this.featureSearchRequestId) return;
+        console.error('Feature search failed:', err);
+        this.featureSearchError = 'Feature search failed.';
+        this.isSearchingFeatures = false;
       }
     });
   }
 
-  addGene(gene: string): void {
-    if (
-      this.isLoadingMatrix ||
-      this.selectedGenes.includes(gene) ||
-      this.selectedGenes.length >= 30
-    ) {
+  isAdded(id: string): boolean {
+    return this.addedFeatures.some(f => f.id === id) || this.features.some(f => f.id === id);
+  }
+
+  addFeature(hit: FeatureHit): void {
+    if (this.isLoadingMatrix || this.isAdded(hit.id) || this.addedFeatures.length >= this.maxAddedFeatures) {
       return;
     }
-
-    this.selectedGenes = [...this.selectedGenes, gene];
-    this.geneSuggestions = [];
-    this.geneSearchQuery = '';
-
+    this.addedFeatures = [...this.addedFeatures, hit];
+    this.featureSuggestions = this.featureSuggestions.filter(f => f.id !== hit.id);
     this.loadCorrelationMatrix();
   }
 
-  removeGene(gene: string): void {
+  removeFeature(hit: FeatureHit): void {
     if (this.isLoadingMatrix) return;
+    this.addedFeatures = this.addedFeatures.filter(f => f.id !== hit.id);
+    this.loadCorrelationMatrix();
+  }
 
-    this.selectedGenes = this.selectedGenes.filter(g => g !== gene);
+  /** Whether a category is part of the heatmap: the user's choice, else the backend default. */
+  isCategoryOn(row: CategorySummary): boolean {
+    return this.categoryOverride[row.category] ?? row.default;
+  }
+
+  toggleCategory(row: CategorySummary): void {
+    if (this.isLoadingMatrix) return;
+    this.categoryOverride = { ...this.categoryOverride, [row.category]: !this.isCategoryOn(row) };
+    this.loadCorrelationMatrix();
+  }
+
+  /** Switch every category on or off at once ("Select all" / "Unselect all"). */
+  setAllCategories(on: boolean): void {
+    if (this.isLoadingMatrix || !this.categories.length) return;
+    const override: { [category: string]: boolean } = {};
+    for (const row of this.categories) override[row.category] = on;
+    this.categoryOverride = override;
+    this.loadCorrelationMatrix();
+  }
+
+  get anyCategoryOn(): boolean {
+    return this.categories.some(row => this.isCategoryOn(row));
+  }
+
+  get allCategoriesOn(): boolean {
+    return this.categories.length > 0 && this.categories.every(row => this.isCategoryOn(row));
+  }
+
+  onPerCategoryChange(value: number): void {
+    this.perCategory = Number(value);
     this.loadCorrelationMatrix();
   }
 
   ngOnDestroy(): void {
     this.matrixSubscription?.unsubscribe();
-    this.geneSearchSubscription?.unsubscribe();
+    this.featureSearchSubscription?.unsubscribe();
   }
 
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['datasetId']) {
-      this.selectedGenes = [];
-      this.geneSearchQuery = '';
-      this.geneSuggestions = [];
-      this.geneSearchError = '';
+      this.addedFeatures = [];
+      this.categories = [];
+      this.categoryOverride = {};
+      this.featureSearchQuery = '';
+      this.featureSuggestions = [];
+      this.featureSearchError = '';
 
-      this.geneSearchSubscription?.unsubscribe();
-      this.geneSearchRequestId++;
-      this.isSearchingGenes = false;
+      this.featureSearchSubscription?.unsubscribe();
+      this.featureSearchRequestId++;
+      this.isSearchingFeatures = false;
 
       this.loadCorrelationMatrix();
     }
@@ -215,10 +269,22 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     this.isLoadingMatrix = true;
     const datasetId = this.datasetId;
 
-    let params = new HttpParams();
+    let params = new HttpParams().set('per_category', String(this.perCategory));
 
-    for (const gene of this.selectedGenes) {
-      params = params.append('genes', gene);
+    for (const hit of this.addedFeatures) {
+      params = params.append('features', hit.id);
+    }
+    // Only send an explicit category list once the user changed one; otherwise the backend default.
+    if (Object.keys(this.categoryOverride).length) {
+      let any = false;
+      for (const row of this.categories) {
+        if (this.isCategoryOn(row)) {
+          params = params.append('categories', row.category);
+          any = true;
+        }
+      }
+      // Everything unselected: an empty list would mean "defaults" to the backend, so say "none" explicitly.
+      if (!any) params = params.append('categories', '__none__');
     }
 
     this.matrixSubscription = this.http.get<any>(
@@ -231,6 +297,11 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
 
         this.matrixData = res;
         this.features = res.features || [];
+        this.categories = res.categories || [];
+        this.perCategory = res.per_category ?? this.perCategory;
+        this.dependentPairs = new Map(
+          (res.circularity_pairs || []).map((p: [number, number, string]) => [`${p[0]}|${p[1]}`, p[2]] as [string, string])
+        );
         this.isLoadingMatrix = false;
 
         setTimeout(() => {
@@ -266,35 +337,28 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
       return;
     }
 
-    const xNames = this.features.map(f => f.name);
-    const yNames = this.features.map(f => f.name);
+    const names = this.features.map(f => f.name);
     const matrix = this.metricMode === 'pearson' ? this.matrixData.pearson_matrix : this.matrixData.moran_matrix;
+    const metricName = this.metricMode === 'pearson' ? 'Pearson r' : "Bivariate Moran's I";
+    const indices = names.map((_, i) => i);
 
-    const hoverText: string[][] = [];
-    for (let i = 0; i < n; i++) {
-      const row: string[] = [];
-      for (let j = 0; j < n; j++) {
-        const val = matrix[i][j];
-        const circ = this.matrixData.circularity_matrix?.[i]?.[j];
-        const metricName = this.metricMode === 'pearson' ? 'Pearson r' : "Bivariate Moran's I";
-        row.push(
-          `<b>${yNames[i]}</b> vs <b>${xNames[j]}</b><br>` +
-          `${metricName}: <b>${typeof val === 'number' ? val.toFixed(3) : val}</b>` +
-          // Only warn about detected dependencies; never assert independence (heuristic check).
-          (circ?.is_dependent ? `<br>Warning: <i>${circ.reason || 'Direct dependency'}</i>` : '')
-        );
-      }
-      hoverText.push(row);
-    }
+    // Hover: feature names come from customdata (axes are numeric, so duplicate names cannot merge);
+    // detected dependencies add a warning (never asserts independence: the check is a heuristic).
+    const hoverData: string[][] = indices.map(i =>
+      indices.map(j =>
+        `<b>${names[i]}</b> vs <b>${names[j]}</b>` +
+        (this.dependentPairs.has(`${i}|${j}`) ? `<br>Warning: <i>${this.dependentPairs.get(`${i}|${j}`)}</i>` : '')
+      )
+    );
 
     const data: Partial<Plotly.PlotData>[] = [
       {
         type: 'heatmap',
-        x: xNames,
-        y: yNames,
+        x: indices,
+        y: indices,
         z: matrix,
-        text: hoverText as any,
-        hoverinfo: 'text',
+        customdata: hoverData as any,
+        hovertemplate: `%{customdata}<br>${metricName}: <b>%{z:.3f}</b><extra></extra>`,
         colorscale: 'RdBu',
         reversescale: true,
         zmin: -1,
@@ -307,31 +371,61 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
       }
     ];
 
-    const maxNameLen = Math.max(...this.features.map(f => f.name.length), 10);
-    const lMargin = Math.max(120, Math.min(220, maxNameLen * 7));
-    const bMargin = Math.max(100, Math.min(200, maxNameLen * 6));
-    const cellSize = Math.min(32, Math.max(22, Math.floor(500 / n)));
-    const matrixSide = n * cellSize;
+    // Few features: every name on the axes. Many: category bands instead (names are in the hover and
+    // the pair title), otherwise the labels alone would need thousands of pixels.
+    const showNames = n <= 70;
+    const maxNameLen = Math.max(...names.map(f => f.length), 10);
+    const lMargin = showNames ? Math.max(120, Math.min(220, maxNameLen * 7)) : 210;
+    const bMargin = showNames ? Math.max(100, Math.min(200, maxNameLen * 6)) : 40;
+    const side = n <= 40
+      ? n * Math.min(32, Math.max(22, Math.floor(500 / n)))
+      : Math.min(900, Math.max(520, n * 4));
+
+    // Contiguous runs of one category: separator lines, and (many features) a label per run.
+    const shapes: Partial<Plotly.Shape>[] = [];
+    const annotations: Partial<Plotly.Annotations>[] = [];
+    let runStart = 0;
+    for (let i = 1; i <= n; i++) {
+      if (i < n && this.features[i].category === this.features[runStart].category) continue;
+      const label = this.features[runStart].label || this.features[runStart].category;
+      if (i < n) {
+        const edge = i - 0.5;
+        const line = { color: 'rgba(30,41,59,0.55)', width: 1 };
+        shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: edge, x1: edge, y0: 0, y1: 1, line });
+        shapes.push({ type: 'line', xref: 'paper', yref: 'y', x0: 0, x1: 1, y0: edge, y1: edge, line });
+      }
+      if (!showNames) {
+        annotations.push({
+          xref: 'paper', yref: 'y', x: -0.012, y: (runStart + i - 1) / 2, xanchor: 'right', yanchor: 'middle',
+          text: `${label} (${i - runStart})`, showarrow: false, font: { size: 10, color: '#1e293b' },
+        });
+      }
+      runStart = i;
+    }
 
     const layout: Partial<Plotly.Layout> = {
-      width: matrixSide + lMargin + 80,
-      height: matrixSide + bMargin + 50,
-      margin: {
-        t: 40,
-        l: lMargin,
-        r: 30,
-        b: bMargin
-      },
+      width: side + lMargin + 80,
+      height: side + bMargin + 50,
+      margin: { t: 40, l: lMargin, r: 30, b: bMargin },
+      shapes,
+      annotations,
       xaxis: {
         tickangle: -45,
-        automargin: true,
-        type: 'category',
+        automargin: showNames,
+        tickmode: 'array',
+        tickvals: showNames ? indices : [],
+        ticktext: showNames ? names : [],
+        showticklabels: showNames,
+        range: [-0.5, n - 0.5],
         constrain: 'domain'
       },
       yaxis: {
-        automargin: true,
-        autorange: 'reversed',
-        type: 'category',
+        automargin: showNames,
+        tickmode: 'array',
+        tickvals: showNames ? indices : [],
+        ticktext: showNames ? names : [],
+        showticklabels: showNames,
+        range: [n - 0.5, -0.5],
         scaleanchor: 'x',
         scaleratio: 1,
         constrain: 'domain'
@@ -346,9 +440,9 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
       (container as any).on('plotly_click', (eventData: any) => {
         if (eventData && eventData.points && eventData.points.length > 0) {
           const pt = eventData.points[0];
-          const colIdx = pt.x !== undefined ? this.features.findIndex(f => f.name === pt.x) : pt.pointIndex?.[1];
-          const rowIdx = pt.y !== undefined ? this.features.findIndex(f => f.name === pt.y) : pt.pointIndex?.[0];
-          if (rowIdx >= 0 && colIdx >= 0) {
+          const colIdx = Math.round(Number(pt.x));
+          const rowIdx = Math.round(Number(pt.y));
+          if (rowIdx >= 0 && colIdx >= 0 && rowIdx < n && colIdx < n) {
             this.selectCell(rowIdx, colIdx);
           }
         }

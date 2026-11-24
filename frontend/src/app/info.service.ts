@@ -27,6 +27,13 @@ const CATEGORIES: CellPropertyCategory[] = [
       "Estimated contribution of each reference cell type to this spot, from deconvolution of its (potentially mixed) transcriptome. Values are generally fractions that sum to roughly 1 across all listed cell types — useful for spots that capture more than one cell.",
   },
   {
+    key: 'spatialContext',
+    title: 'Spatial Context & Histology',
+    icon: 'map',
+    description:
+      'Where this spot lies in the tissue: overlap with annotated histology regions (e.g. necrosis, perinecrotic zone), distances to annotated regions or hotspots, hotspot flags and position along a spatial axis (e.g. the injury axis).',
+  },
+  {
     key: 'qc',
     title: 'Quality Control',
     icon: 'fact_check',
@@ -403,6 +410,18 @@ export class InfoService {
     }
     if (/(?:^|_)(x|y)(?:_|$)/i.test(k)) {
       return 'location';
+    }
+    // Cluster / niche / top-label columns are identity, not a composition.
+    if (/^(leiden|louvain)(_|$)/.test(k) || /(^|_)niche$/.test(k) || k === 'tangram_ct' || k.startsWith('c2l_top_state') && !k.endsWith('_share') || k === 'c2l_top_coarse') {
+      return 'identity';
+    }
+    // Histology overlaps, distances to regions / hotspots, hotspot flags, spatial axes.
+    if (k.startsWith('histopath') || k.startsWith('dist_to_') || k.includes('hotspot') || k.startsWith('injury_axis') || k.includes('necrotic')) {
+      return 'spatialContext';
+    }
+    // Tangram density priors and sample labels are bookkeeping.
+    if (k.endsWith('_density') || k === 'sample' || k === 'sample_name') {
+      return 'other';
     }
     // Dataset-specific numeric fields not otherwise recognized are most often deconvolution /
     // cell-type-composition fractions (e.g. Heart's aCM1/FB1/..., or a class-proportion column

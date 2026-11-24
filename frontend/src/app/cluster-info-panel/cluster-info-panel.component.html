@@ -21,9 +21,10 @@
         <p><strong>Cluster ID:</strong> {{ clusterId }}</p>
       </div>
 
-      <div class="cell-types">
+      <!-- Hidden when the dataset has no cell-type column (e.g. no cell_type / tangram_ct / c2l_top_coarse). -->
+      <div class="cell-types" *ngIf="clusterCellTypes.length">
         <h4 class="hx-title-with-info">
-          Cell Type Distribution
+          Cell Type Distribution<span *ngIf="cellTypeProperty && cellTypeProperty !== 'cell_type'" class="cell-type-source"> ({{ cellTypeProperty }})</span>
           <button mat-icon-button type="button" class="hx-info-btn"
             [matTooltip]="infoService.getFieldInfo('cell_type') || ''" matTooltipPosition="above">
             <mat-icon>help_outline</mat-icon>

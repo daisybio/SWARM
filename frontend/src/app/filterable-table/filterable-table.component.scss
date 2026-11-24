@@ -320,3 +320,20 @@
   font-size: 0.72rem;
   color: var(--swarm-muted);
 }
+
+// Which action column is on the map: highlighted header + "on map" button.
+th.action-col.on-map { color: var(--swarm-primary); }
+.on-map-badge {
+  margin-left: 6px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--swarm-accent-soft);
+  color: var(--swarm-primary);
+  white-space: nowrap;
+}
+.btn-pill.active {
+  background: var(--swarm-primary);
+  color: #fff;
+}

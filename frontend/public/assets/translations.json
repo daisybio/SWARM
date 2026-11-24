@@ -3,6 +3,7 @@
   "cell_type": "Cell Type",
   "centroid": "Centroid",
   "gene_expression": "Gene Expression",
+  "spatial_feature": "Correlation feature",
   "leiden": "Leiden Cluster",
   "leiden_centrality": "Leiden Centrality",
   "leiden_centrality.degree_centrality": "Degree Centrality",

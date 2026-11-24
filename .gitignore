@@ -169,3 +169,4 @@ backend/calc_multiome_scores/calc_multiome_scores_test.ipynb
 
 # local dev launcher settings
 .launch.local
+backend/uploads_archived/

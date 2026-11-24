@@ -2418,11 +2418,17 @@ async def get_geojson(
         if dataset_id in ("", ".", "..") or "/" in dataset_id or "\\" in dataset_id or "\x00" in dataset_id:
             raise HTTPException(status_code=404, detail="GeoJSON file not found")
         if not dataset_id.startswith("builtin_"):
-            # A registered upload belongs to its owner (or is shared); unregistered job dirs keep
-            # the previous behaviour (served if the file exists).
+            # A registered upload belongs to its owner (or is shared). An unregistered job dir
+            # ({job_id}_{user_safe}, see the upload route) is served only to the user whose name it
+            # carries; for everyone else it does not exist (404, not 403, so its existence is not revealed).
             registered = dataset_registry.get_all_datasets(as_dict=True).get("uploaded", {}).get(dataset_id)
-            if registered and registered.get("user") not in {session_data.username, "__shared__"}:
-                raise HTTPException(status_code=403, detail=f"Dataset '{dataset_id}' is not visible")
+            if registered:
+                if registered.get("user") not in {session_data.username, "__shared__"}:
+                    raise HTTPException(status_code=403, detail=f"Dataset '{dataset_id}' is not visible")
+            else:
+                user_safe = _sanitize_filename(session_data.username) or "anon"
+                if not dataset_id.endswith(f"_{user_safe}"):
+                    raise HTTPException(status_code=404, detail="GeoJSON file not found")
         # Construct path from dataset_id - uploaded datasets have format: {job_id}_{user_safe}
         # Builtin datasets have format: builtin_{name}
 
@@ -2892,7 +2898,14 @@ async def get_obs_column(
     """
     adata_path = _resolve_adata_path(session_data, dataset_id)
     adata = _load_adata_cached(adata_path)
-    return adata.obs[column].to_dict()
+    # Same case-insensitive column lookup as /var/{column}; a missing column is a 404, not a KeyError (500).
+    try:
+        resolved = resolve_column(adata.obs.columns, column)
+    except GeneLookupError as err:
+        raise _gene_http_error(err)
+    if resolved is None:
+        raise HTTPException(status_code=404, detail=f"Column '{column}' not found in obs", headers={"X-Error-Code": "column_not_found"})
+    return adata.obs[resolved].to_dict()
 
 
 
@@ -3494,10 +3507,31 @@ def _correlation_error_response(err: "spatial_correlation.CorrelationError") -> 
     return JSONResponse(status_code=err.status, content=err.to_body(), headers={"X-Error-Code": err.code})
 
 
+@app.get("/api/datasets/{dataset_id}/correlation_features", dependencies=[Depends(cookie)])
+async def search_correlation_features(
+    dataset_id: str,
+    q: str = "",
+    category: Optional[str] = None,
+    limit: int = Query(default=30, ge=1, le=200),
+    session_data: SessionData = Depends(verifier),
+):
+    """Search every numeric feature of a dataset (genes, TF scores of every method, ChromVAR motifs,
+    pathways, cell-type abundances, ligand-receptor scores, obs attributes) by name, for the
+    Spatial Correlation tab's "add feature" box."""
+    adata_path = _resolve_adata_path(session_data, dataset_id)
+    if not adata_path or not Path(adata_path).exists():
+        raise HTTPException(status_code=404, detail="Dataset h5ad file not found")
+    adata = _load_adata_cached(adata_path)
+    return await asyncio.to_thread(spatial_correlation.search_features, adata, q, category, limit)
+
+
 @app.get("/api/datasets/{dataset_id}/spatial_correlation_matrix", dependencies=[Depends(cookie)])
 async def get_spatial_correlation_matrix(
     dataset_id: str,
     genes: Optional[List[str]] = Query(default=None),
+    features: Optional[List[str]] = Query(default=None),
+    categories: Optional[List[str]] = Query(default=None),
+    per_category: int = Query(default=spatial_correlation.DEFAULT_PER_CATEGORY, ge=3, le=spatial_correlation.MAX_PER_CATEGORY),
     session_data: SessionData = Depends(verifier),
 ):
     try:
@@ -3516,16 +3550,17 @@ async def get_spatial_correlation_matrix(
             detail=f"Dataset h5ad file for '{dataset_id}' not found"
         )
 
-    # Limit genes to avoid oversized requests
-    if genes and len(genes) > 30:
+    # Limit what the user adds on top of the default selection to avoid oversized requests
+    if (len(genes or []) + len(features or [])) > spatial_correlation.MAX_EXTRA_FEATURES:
         raise HTTPException(
             status_code=400,
-            detail="Maximum 30 genes allowed"
+            detail=f"Maximum {spatial_correlation.MAX_EXTRA_FEATURES} added features allowed"
         )
 
     adata = _load_adata_cached(adata_path)
     try:
-        result = await asyncio.to_thread(spatial_correlation.compute_spatial_correlation_matrix, adata, genes)
+        result = await asyncio.to_thread(
+            spatial_correlation.compute_spatial_correlation_matrix, adata, genes, features, categories, per_category)
     except spatial_correlation.CorrelationError as err:
         return _correlation_error_response(err)
     except Exception as e:

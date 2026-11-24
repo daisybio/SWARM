@@ -32,8 +32,10 @@
             </div>
           </th>
 
-          <th *ngFor="let action of availableActionColumns" class="action-col">
+          <th *ngFor="let action of availableActionColumns" class="action-col" [class.on-map]="shownOnMap?.action === action"
+            [matTooltip]="actionInfo(action)" matTooltipPosition="above">
             {{ action === 'show_on_plot' ? 'Show on plot' : (action | translate | async) }}
+            <span *ngIf="shownOnMap?.action === action" class="on-map-badge">on map</span>
           </th>
         </tr>
       </thead>
@@ -77,7 +79,7 @@
           <td *ngFor="let action of availableActionColumns" class="action-col">
             <!-- ChromVAR: Show button + checkbox for summing -->
             <ng-container *ngIf="action === 'chromvar_spot_scores'; else showBtn">
-              <button class="btn btn-pill" (click)="onShowAction(action, row)">Show</button>
+              <button class="btn btn-pill" [class.active]="isShown(action, row)" (click)="onShowAction(action, row)">{{ isShown(action, row) ? 'On map' : 'Show' }}</button>
               <input
                 type="checkbox"
                 [checked]="isSumSelected(row)"
@@ -87,8 +89,8 @@
 
             <!-- Other action columns: row-level Show button -->
             <ng-template #showBtn>
-              <button class="btn btn-pill" (click)="onShowAction(action, row)">
-                Show
+              <button class="btn btn-pill" [class.active]="isShown(action, row)" (click)="onShowAction(action, row)">
+                {{ isShown(action, row) ? 'On map' : 'Show' }}
               </button>
             </ng-template>
           </td>

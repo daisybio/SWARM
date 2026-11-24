@@ -119,7 +119,10 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
     }
   }
 
+  private scatterResizeObserver?: ResizeObserver;
+
   ngOnDestroy(): void {
+    this.scatterResizeObserver?.disconnect();
     if (this.scatterContainer?.nativeElement) {
       Plotly.purge(this.scatterContainer.nativeElement);
     }
@@ -256,6 +259,16 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
     };
 
     Plotly.purge(container);
+    // The plot is sized from its box at draw time, which is before the drawer has finished opening
+    // (the box is wider then) and does not change with window resizes that only narrow the drawer:
+    // redraw to the box whenever it changes size, so the plot never overflows (and gets clipped).
+    this.scatterResizeObserver?.disconnect();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.scatterResizeObserver = new ResizeObserver(() => {
+        if (container.offsetWidth > 0) Plotly.Plots.resize(container);
+      });
+      this.scatterResizeObserver.observe(container);
+    }
     Plotly.newPlot(container, data, layout, {
       responsive: true,
       displayModeBar: false

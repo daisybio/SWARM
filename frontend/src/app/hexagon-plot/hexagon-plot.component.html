@@ -24,7 +24,7 @@
           [isLiveDrawerOpen]="isLiveDrawerOpen"
           (cellClicked)="displayCellDetails($event.cell, false)"
           (legendCategoryClicked)="onLegendCategoryClicked($event, false)"
-          (selectedViewChange)="selectedView = $event" (colorByChanged)="onColorbyPropertyChange(false)"
+          (selectedViewChange)="selectedView = $event" (colorByChanged)="onColorbyPropertyChange(false, true)"
           (selectedDatasetChange)="selectedDataset = $event" (datasetChanged)="onDatasetSelected($event, false)"
           (tangramDatasetSelected)="onDatasetTangramSelected($event, false)" (viewTutorialClicked)="selectViewTutorial()"
           (datasetTutorialClicked)="selectDatasetTutorial()" (compareModeToggled)="onCompareMode()"
@@ -101,7 +101,8 @@
               <app-cluster-info-panel #mainClusterInfo [isCompare]="false" [isLeidenView]="selectedView === 'leiden'"
                 [clusterId]="selectedCluster" [availableClusterIds]="activeClusterValues(false)"
                 (clusterSelected)="selectCluster($event, false)" [clusterCellCount]="clusterCells.length"
-                [clusterCellTypes]="clusterCellTypes" [clusterCentralityAvg]="clusterCentralityAvg"
+                [clusterCellTypes]="clusterCellTypes" [cellTypeProperty]="clusterCellTypeProperty"
+                [clusterCentralityAvg]="clusterCentralityAvg"
                 [colorScale]="colorScale"
                 (metricSelected)="onFurtherAttributeSelected($event, false)"></app-cluster-info-panel>
 
@@ -385,7 +386,7 @@
           [propertyAvailableFn]="propertyAvailableBound"
           (cellClicked)="displayCellDetails($event.cell, true)"
           (legendCategoryClicked)="onLegendCategoryClicked($event, true)"
-          (selectedViewChange)="selectedCompareView = $event" (colorByChanged)="onColorbyPropertyChange(true)"
+          (selectedViewChange)="selectedCompareView = $event" (colorByChanged)="onColorbyPropertyChange(true, true)"
           (selectedDatasetChange)="selectedDatasetCompare = $event" (datasetChanged)="onDatasetSelected($event, true)"
           (tangramDatasetSelected)="onDatasetTangramSelected($event, true)">
         </app-hexagon-view>
@@ -418,6 +419,7 @@
                   [isLeidenView]="selectedCompareView === 'leiden'" [clusterId]="selectedClusterCompare"
                   [availableClusterIds]="activeClusterValues(true)" (clusterSelected)="selectCluster($event, true)"
                   [clusterCellCount]="compareClusterCells.length" [clusterCellTypes]="compareClusterCellTypes"
+                  [cellTypeProperty]="compareClusterCellTypeProperty"
                   [clusterCentralityAvg]="compareClusterCentralityAvg" [colorScale]="colorScale"
                   (metricSelected)="onFurtherAttributeSelected($event, true)"></app-cluster-info-panel>
 

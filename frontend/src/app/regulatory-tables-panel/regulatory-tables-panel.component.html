@@ -4,7 +4,7 @@
 
     <ng-container *ngIf="kind === 'ligand_receptor'; else singleScoreLine">
       Score view: {{ scoreLine }}<br>
-      {{ selectedIndexLabel }}: {{ (primarySelectedItem | json) || (secondarySelectedItem | json) || 'None' }}
+      {{ selectedIndexLabel }}: {{ primarySelectedItem || secondarySelectedItem || 'None' }}
     </ng-container>
 
     <ng-template #singleScoreLine>

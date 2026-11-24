@@ -61,6 +61,8 @@ export class ClusterInfoPanelComponent {
   @Output() clusterSelected = new EventEmitter<string | number>();
   @Input() clusterCellCount = 0;
   @Input() clusterCellTypes: ClusterCellTypeCount[] = [];
+  /** The column the distribution comes from (cell_type, c2l_top_coarse, ...); shown next to the title. */
+  @Input() cellTypeProperty = '';
   @Input() clusterCentralityAvg: ClusterCentralityAvg = {
     degree_centrality: 0,
     average_clustering: 0,
@@ -132,7 +134,8 @@ export class ClusterInfoPanelComponent {
 
     const container = document.getElementById(containerId);
     if (!container) {
-      console.error(`Container ${containerId} not found for rendering heatmap`);
+      // The delayed render (setTimeout in the parent) can land after the user/code left the Cluster
+      // Information tab: nothing to draw into then, not an error.
       return;
     }
 

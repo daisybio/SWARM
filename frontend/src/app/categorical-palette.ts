@@ -362,38 +362,128 @@ export function ensurePaletteCovers(
   }
 }
 
-/**
- * Colors for a set of category labels that are the same for the same label everywhere (any
- * column, any dataset, any session): the label (trimmed, case-insensitive) is hashed to a slot in
- * the first GLOBAL_SLOTS colors of the extended palette, so "Hypoxia" always starts at the same
- * color. Within one set, a color that is already taken is skipped to the next free one, so
- * colors still never repeat; only on such a collision a label deviates from its usual color.
- * Labels are processed in sorted order, so the result does not depend on the input order.
- */
-const GLOBAL_SLOTS = 64;
-const GLOBAL_POOL = 256;
+// ---- label -> color, the same for the same label everywhere ------------------------------------
+//
+// Goal: a biological label always gets the same color, in every column, dataset and session, even
+// when it is spelled slightly differently ("Gliosis like" / "Gliosis-like" / "gliosis_like",
+// "Neurons (Exc)" / "Neurons__Exc_", "L2/3 IT" / "L2_3 IT" / "L2-3 IT").
+//
+// 1. Canonical key (`canonicalLabelKey`): Unicode NFKD with combining marks dropped, all dash
+//    variants -> "-", lower case; "+" becomes the token "pos" and a hyphen that *ends* a token
+//    ("CD4- T cells") the token "neg", so marker signs are never lost; "&" -> "and"; a letter/digit
+//    boundary becomes a token break ("Hypoxic1" = "Hypoxic 1", "L6CT" = "L6 CT"); then every run of
+//    characters that is not a letter or digit (space, "-", "_", "/", ".", brackets, ...) becomes one
+//    space and leading/trailing separators are trimmed. Tokens are never dropped or reordered and
+//    no stemming is done, so "OPC-like", "OPC-NPC-like", "OPCs", "OPC", "Gliosis", "Gliosis-like",
+//    "Hypoxic 1 (niche)" and "Hypoxic 1 (cell state)" all stay different. Checked against every
+//    categorical obs column of the live datasets (GBM, heart, MTG, BRCA, visual cortex): the key
+//    only merges labels that differ in case ("Fibroblast"/"fibroblast", "No"/"no").
+// 2. Home color: FNV-1a hash of the key -> one of the first GLOBAL_SLOTS colors of
+//    `extendedPalette(base, GLOBAL_POOL)`. GLOBAL_SLOTS = 128 because for Set2 the first 128
+//    extended colors are still >= 6 ΔE_ok apart (same minimum as the first 64; beyond ~144 it drops),
+//    while doubling the slots halves home-slot collisions. Pure function of (key, base).
+// 3. Inside one set, colors never repeat (labels with the same key deliberately share one color).
+//    When two keys want the same slot, the one with the higher fixed priority (a second hash of
+//    the key, not the sort order or the column) keeps it, so the same label wins the same contest
+//    everywhere. The loser walks its own fixed probe sequence (more hashes of its key), so its
+//    substitute color is also the same wherever the same contest happens; only after that does
+//    it fall back to the first free pool color.
+//
+// Trade-offs: with hashing, two labels of one column can land on colors only ~6 ΔE_ok apart
+// (distinct but not maximally separated, as with the previous scheme); demanding a larger
+// in-column distance would make far more labels leave their home color (measured: ~21% at
+// ΔE >= 8 vs ~3-9% without that constraint, depending on the hash seed). Columns with >100
+// categories (e.g. MTG Supertype, 136 labels) necessarily leave their home color often. Numeric ids (niche clusters)
+// are hashed like any label, so niche "3" has the same color in every dataset although the ids are
+// unrelated between datasets; Leiden ids keep the index-based palette at the call site.
+// No curated label -> color table is used: with the chosen HASH_SEED 99% of the label occurrences
+// of the live datasets sit on their home color, and a table would have to be maintained per use
+// case. If specific labels must never move, a curated table checked before the hash is the
+// natural extension (it would then take those slots first).
 
-function hashLabel(label: string): number {
-  let h = 0x811c9dc5;
-  const s = label.trim().toLowerCase();
+const GLOBAL_SLOTS = 128;
+const GLOBAL_POOL = 256;
+/** Number of label-specific alternative slots tried before the plain first-free fallback. */
+const GLOBAL_PROBES = 8;
+/**
+ * Hash seed of the home slot (probe p uses HASH_SEED + p). Any value gives a valid mapping; this
+ * one was picked (scan of seeds 0..4095, 2026-11-24) because it minimises home-slot collisions
+ * inside the columns of the live label inventory: 5 of 664 label occurrences instead of ~39 on
+ * average over seeds (seed 0: 54). Labels not in that inventory see the generic rate, roughly
+ * (n - 1) / (2 * GLOBAL_SLOTS) for a column of n labels (~6% at n = 16). Changing it recolors
+ * every label, so do not change it casually.
+ */
+const HASH_SEED = 2675;
+
+/**
+ * Canonical key of a category label: labels with the same key are treated as the same category
+ * and get the same color (see the section comment above for the rules).
+ */
+export function canonicalLabelKey(label: unknown): string {
+  let s = String(label ?? '')
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .toLowerCase();
+  s = s
+    .replace(/\+/g, ' pos ')
+    .replace(/([\p{L}\p{N}])-(?=\s|$|[,;/)\]}])/gu, '$1 neg ')
+    .replace(/&/g, ' and ')
+    .replace(/(\p{L})(?=\p{N})|(\p{N})(?=\p{L})/gu, '$1$2 ');
+  return s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** 32-bit FNV-1a of `s`; `seed` selects independent hash functions. */
+function fnv1a(s: string, seed: number): number {
+  let h = (0x811c9dc5 ^ Math.imul(seed, 0x9e3779b9)) >>> 0;
   for (let i = 0; i < s.length; i++) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 0x01000193);
   }
+  // final avalanche so nearby seeds give unrelated values
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
   return h >>> 0;
 }
 
+/** Slot a label prefers (its "home" color index in `extendedPalette(base, GLOBAL_POOL)`). */
+export function homeSlot(label: unknown): number {
+  return fnv1a(canonicalLabelKey(label), HASH_SEED) % GLOBAL_SLOTS;
+}
+
+/** Fixed priority of a key in slot contests (higher wins); ties by key. */
+const priorityOf = (key: string): number => fnv1a(key, 0x5bd1);
+
+/** The label's home color for `base`, i.e. its color whenever nothing in the set outranks it. */
+export function homeCategoryColor(label: unknown, base: readonly string[]): string {
+  return extendedPalette(base, GLOBAL_POOL)[homeSlot(label)];
+}
+
+/**
+ * Colors for a set of category labels that are the same for the same label everywhere (any
+ * column, any dataset, any session, any input order), with spelling variants unified by
+ * `canonicalLabelKey`. Colors never repeat inside one call except for labels with the same key.
+ */
 export function globalCategoryColors(labels: readonly string[], base: readonly string[]): string[] {
   const pool = extendedPalette(base, GLOBAL_POOL);
+  const keys = [...new Set(labels.map((l) => canonicalLabelKey(l)))];
+  keys.sort((a, b) => priorityOf(b) - priorityOf(a) || (a < b ? -1 : a > b ? 1 : 0));
   const taken = new Set<number>();
-  const assigned = new Map<string, string>();
-  [...new Set(labels)].sort().forEach((label) => {
-    let slot = hashLabel(label) % GLOBAL_SLOTS;
-    for (let k = 0; k < pool.length && taken.has(slot); k++) {
-      slot = (slot + 1) % pool.length;
+  const byKey = new Map<string, string>();
+  for (const key of keys) {
+    let slot = -1;
+    for (let p = 0; p <= GLOBAL_PROBES && slot < 0; p++) {
+      const s = fnv1a(key, HASH_SEED + p) % GLOBAL_SLOTS;
+      if (!taken.has(s)) slot = s;
     }
+    for (let s = 0; slot < 0 && s < pool.length; s++) {
+      if (!taken.has(s)) slot = s;
+    }
+    // More distinct keys than pool colors (> 256): repeat deterministically.
+    if (slot < 0) slot = fnv1a(key, HASH_SEED) % pool.length;
     taken.add(slot);
-    assigned.set(label, pool[slot]);
-  });
-  return labels.map((l) => assigned.get(l) ?? '#888888');
+    byKey.set(key, pool[slot]);
+  }
+  return labels.map((l) => byKey.get(canonicalLabelKey(l)) ?? '#888888');
 }

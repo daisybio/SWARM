@@ -8,6 +8,98 @@
   color: var(--swarm-text);
   font-family: inherit;
 
+  // Feature selection card: category chips, per-category count, search, added features.
+  .feature-card {
+    padding: 16px;
+
+    h4 { margin: 0 0 10px; }
+
+    .category-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .category-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border: 1px solid var(--swarm-border);
+      border-radius: 999px;
+      background: var(--swarm-bg-card);
+      color: var(--swarm-muted);
+      font: inherit;
+      font-size: 0.82rem;
+      cursor: pointer;
+
+      .chip-count { font-variant-numeric: tabular-nums; color: var(--swarm-subtle); }
+
+      &:hover:not([disabled]) { background: var(--swarm-bg-hover); }
+
+      &.is-on {
+        background: var(--swarm-accent-soft);
+        border-color: var(--swarm-primary);
+        color: var(--swarm-text);
+        font-weight: 600;
+        .chip-count { color: var(--swarm-primary); }
+      }
+
+      &[disabled] { opacity: 0.6; cursor: default; }
+    }
+
+    .category-action {
+      padding: 4px 8px;
+      border: none;
+      background: none;
+      color: var(--swarm-info);
+      font: inherit;
+      font-size: 0.82rem;
+      text-decoration: underline;
+      cursor: pointer;
+
+      &[disabled] { color: var(--swarm-subtle); cursor: default; text-decoration: none; }
+    }
+
+    .per-category {
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--swarm-muted);
+
+      select { padding: 2px 6px; border: 1px solid var(--swarm-border); border-radius: 6px; font: inherit; }
+    }
+
+    .feature-search {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+
+      input {
+        flex: 1;
+        min-width: 220px;
+        padding: 8px 10px;
+        border: 1px solid var(--swarm-border);
+        border-radius: 8px;
+        font: inherit;
+      }
+    }
+
+    .suggestions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .hint { margin: 8px 0 0; font-size: 0.85rem; color: var(--swarm-muted); }
+    .added { margin-top: 12px; }
+  }
+
   .panel-header {
     display: flex;
     justify-content: space-between;

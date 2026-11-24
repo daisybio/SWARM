@@ -159,7 +159,11 @@ export class FilterableTableComponent implements OnInit, OnChanges {
 
     this.hiddenEmptyRowCount = 0;
     if (this.hideEmptyRows && this.columns.length > 0) {
-      const kept = this.rows.filter((row) => this.columns.some((col) => !isMissingValue(row[col])));
+      // A gene with zero expression everywhere has no Moran's I / Geary's C, yet still carries
+      // non-missing p-value / variance columns: judge by the score column (I / C) when the table has one.
+      const scoreColumns = this.columns.filter((col) => col === 'I' || col === 'C');
+      const judged = scoreColumns.length ? scoreColumns : this.columns;
+      const kept = this.rows.filter((row) => judged.some((col) => !isMissingValue(row[col])));
       this.hiddenEmptyRowCount = this.rows.length - kept.length;
       this.rows = kept;
     }
@@ -520,8 +524,32 @@ export class FilterableTableComponent implements OnInit, OnChanges {
     this.updateChromvarCombinedIfReady();
   }
 
+  /** The table row + column last sent to the map by this table: its header and button say "on map", so it is
+   * clear which of the action columns the colours show. */
+  shownOnMap: { action: string; index: string } | null = null;
+
+  isShown(action: string, row: any): boolean {
+    return !!this.shownOnMap && this.shownOnMap.action === action && this.shownOnMap.index === String(row.index);
+  }
+
+  /** Hover text of an action column header (what the values on the map mean). */
+  actionInfo(action: string): string {
+    const scoreKey: { [action: string]: string } = {
+      ligand_receptor_cosine_similarity: 'cosine_similarity',
+      ligand_receptor_p_value: 'lr_p_value',
+      ligand_receptor_category: 'lr_category',
+      ligand_receptor_NMF_factors: 'nmf_factors',
+      cell_comp_tf_activity_score_ulm: 'tf_activity_ulm',
+      cell_comp_tf_activity_cosine_similarity: 'cell_comp_tf_activity',
+    };
+    const lead = action === 'show_on_plot' ? 'Colour the map by this gene.' : 'Colour the map by this column for the selected row.';
+    const info = this.infoService.getScoreInfo(scoreKey[action] ?? action) || this.infoService.getColumnInfo(action) || '';
+    return info ? `${lead} ${info}` : lead;
+  }
+
   async onShowAction(action: string, row: any): Promise<void> {
     const geneName = String(row.index);
+    this.shownOnMap = { action, index: geneName };
 
     // DGEA-only UI action:
     // do NOT call backend here, let the parent convert it to gene_expression

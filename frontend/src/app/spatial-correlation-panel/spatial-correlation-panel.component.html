@@ -18,75 +18,74 @@
     </div>
   </div>
 
-  <!-- On-demand gene selection -->
-  <div class="matrix-card" style="margin-bottom: 16px; padding: 16px;">
+  <!-- Which features are in the heatmap: categories + search -->
+  <div class="matrix-card feature-card">
 
-    <h4>Add gene expression to correlation heatmap</h4>
+    <h4>Features in the heatmap</h4>
 
-    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <!-- Categories: click to include / exclude; "shown / total" = how many of the category's
+         features (the most variable ones) are in the matrix. -->
+    <div *ngIf="categories.length" class="category-row">
+      <button type="button" class="category-chip" *ngFor="let row of categories"
+        [class.is-on]="isCategoryOn(row)" [disabled]="isLoadingMatrix" (click)="toggleCategory(row)"
+        [attr.aria-pressed]="isCategoryOn(row)"
+        [matTooltip]="isCategoryOn(row)
+          ? row.n_shown + ' of ' + row.n_total + ' features shown (most variable first). Click to hide this category.'
+          : 'Click to add this category (' + row.n_total + ' features).'">
+        <span class="chip-label">{{ row.label }}</span>
+        <span class="chip-count">{{ isCategoryOn(row) ? row.n_shown + ' / ' + row.n_total : row.n_total }}</span>
+      </button>
 
+      <button type="button" class="category-action" (click)="setAllCategories(false)"
+        [disabled]="isLoadingMatrix || !anyCategoryOn">Unselect all</button>
+      <button type="button" class="category-action" (click)="setAllCategories(true)"
+        [disabled]="isLoadingMatrix || allCategoriesOn">Select all</button>
+
+      <label class="per-category">
+        Per category
+        <select [ngModel]="perCategory" (ngModelChange)="onPerCategoryChange($event)" [disabled]="isLoadingMatrix"
+          aria-label="Features shown per category">
+          <option *ngFor="let n of perCategoryOptions" [ngValue]="n">top {{ n }}</option>
+        </select>
+      </label>
+    </div>
+
+    <!-- Search any feature of the dataset (gene, TF score of any method, motif, pathway, cell type,
+         ligand-receptor pair, ...) and add it to the heatmap. -->
+    <div class="feature-search">
       <input
         type="search"
-        [(ngModel)]="geneSearchQuery"
-        (keyup.enter)="searchGenes()"
-        placeholder="Search genes (e.g. TP53)"
-        aria-label="Search genes"
-        style="flex: 1; min-width: 180px; padding: 8px;"
+        [(ngModel)]="featureSearchQuery"
+        (keyup.enter)="searchFeatures()"
+        placeholder="Add any feature: gene, TF, motif, pathway, cell type, ligand-receptor pair (e.g. TP53, SOX2, AP-1)"
+        aria-label="Search features"
       />
-
-      <button
-        mat-raised-button
-        type="button"
-        (click)="searchGenes()"
-        [disabled]="!datasetId || !geneSearchQuery.trim() || isSearchingGenes"
-      >
+      <button mat-raised-button type="button" (click)="searchFeatures()"
+        [disabled]="!datasetId || !featureSearchQuery.trim() || isSearchingFeatures">
         <mat-icon>search</mat-icon>
         Search
       </button>
-
     </div>
 
-    <p *ngIf="isSearchingGenes">Searching...</p>
+    <p *ngIf="isSearchingFeatures" class="hint">Searching...</p>
+    <p *ngIf="featureSearchError" role="alert" class="hint">{{ featureSearchError }}</p>
 
-    <p *ngIf="geneSearchError" role="alert">
-      {{ geneSearchError }}
-    </p>
-
-    <!-- Search results -->
-    <div
-      *ngIf="geneSuggestions.length"
-      style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px;"
-    >
-      <button
-        mat-stroked-button
-        type="button"
-        *ngFor="let gene of geneSuggestions"
-        (click)="addGene(gene)"
-        [disabled]="isLoadingMatrix || selectedGenes.length >= 30"
-      >
+    <div *ngIf="featureSuggestions.length" class="suggestions">
+      <button mat-stroked-button type="button" *ngFor="let hit of featureSuggestions" (click)="addFeature(hit)"
+        [disabled]="isLoadingMatrix || addedFeatures.length >= maxAddedFeatures" [matTooltip]="hit.label">
         <mat-icon>add</mat-icon>
-        {{ gene }}
+        {{ hit.name }}
       </button>
     </div>
 
-    <!-- Added genes -->
-    <div *ngIf="selectedGenes.length" style="margin-top: 16px;">
-
-      <p>Selected genes:</p>
-
-      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-
-        <button
-          mat-stroked-button
-          type="button"
-          *ngFor="let gene of selectedGenes"
-          (click)="removeGene(gene)"
-          [disabled]="isLoadingMatrix"
-        >
-          {{ gene }}
+    <div *ngIf="addedFeatures.length" class="added">
+      <p class="hint">Added ({{ addedFeatures.length }} / {{ maxAddedFeatures }}):</p>
+      <div class="suggestions">
+        <button mat-stroked-button type="button" *ngFor="let hit of addedFeatures" (click)="removeFeature(hit)"
+          [disabled]="isLoadingMatrix" [matTooltip]="hit.label + ' - click to remove'">
+          {{ hit.name }}
           <mat-icon>close</mat-icon>
         </button>
-
       </div>
     </div>
 
@@ -104,7 +103,12 @@
     </div>
 
     <div *ngIf="!isLoadingMatrix && !matrixError && features.length === 0" class="empty-matrix">
-      <p>No continuous score layers available for spatial correlation in this dataset.</p>
+      <p *ngIf="categories.length && !anyCategoryOn && !addedFeatures.length">
+        No categories selected. Switch a category on above, or add a feature with the search box.
+      </p>
+      <p *ngIf="!categories.length || anyCategoryOn || addedFeatures.length">
+        No continuous score layers available for spatial correlation in this dataset.
+      </p>
     </div>
 
     <div #heatmapContainer class="heatmap-container" [hidden]="isLoadingMatrix || features.length === 0"></div>

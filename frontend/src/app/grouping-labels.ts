@@ -2,6 +2,10 @@
  * DGEA and Differential Motif Activity panels. Unknown columns fall back to the raw column name. */
 export const GROUPING_LABELS: { [col: string]: string } = {
   tangram_ct: 'Cell type (Tangram mapping)',
+  // The pipeline names the reference's coarse annotation 'annotation_coarse'; in the spot data the same label
+  // (the Tangram cell type of each spot) is the obs column 'tangram_ct'. The differential motif tables of the
+  // first runs carry the pipeline name.
+  annotation_coarse: 'Cell type (Tangram mapping)',
   c2l_top_coarse: 'Cell type (cell2location, authors)',
   top_niche: 'Tissue microenvironment (authors)',
   leiden: 'Cluster (Leiden)',

@@ -84,41 +84,69 @@ export class DownloadMenuComponent {
       return;
     }
 
-    const width = 1500;
-    const height = 1200;
-
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+    // The map SVG only has a viewBox (no width/height), so an <img> of it has no size of its own: drawing
+    // it onto a fixed canvas stretched it to that canvas' shape (distorted) from a tiny default raster
+    // (blurry). Give the clone an explicit size in the map's own aspect ratio, big enough for print.
+    const viewBox = svgElement.viewBox.baseVal;
+    const shown = svgElement.getBoundingClientRect();
+    const aspect = viewBox && viewBox.width > 0 && viewBox.height > 0
+      ? viewBox.width / viewBox.height
+      : (shown.width && shown.height ? shown.width / shown.height : 1);
+    const LONG_SIDE = 3600; // px of the longer image side
+    const width = aspect >= 1 ? LONG_SIDE : Math.round(LONG_SIDE * aspect);
+    const height = aspect >= 1 ? Math.round(LONG_SIDE / aspect) : LONG_SIDE;
 
     // Clone the SVG to avoid mutating the original
     const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
+    clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    clonedSvg.setAttribute('width', String(width));
+    clonedSvg.setAttribute('height', String(height));
 
-    // Serialize and convert to data URL
+    // Outlines use non-scaling strokes (a constant number of screen pixels). At this size that would
+    // make them hairlines compared with the on-screen map: scale them with the enlargement.
+    const enlargement = shown.width > 0 ? width / shown.width : 1;
+    clonedSvg.querySelectorAll<SVGElement>('[vector-effect="non-scaling-stroke"]').forEach((el) => {
+      const sw = parseFloat(el.getAttribute('stroke-width') ?? '');
+      if (Number.isFinite(sw)) el.setAttribute('stroke-width', String(sw * enlargement));
+    });
+
     const svgData = new XMLSerializer().serializeToString(clonedSvg);
-    const svgDataUrl =
-      'data:image/svg+xml;base64,' +
-      btoa(unescape(encodeURIComponent(svgData)));
+    const svgUrl = URL.createObjectURL(new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' }));
 
     const img = new Image();
     img.onload = () => {
-      ctx.clearRect(0, 0, width, height);
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        URL.revokeObjectURL(svgUrl);
+        return;
+      }
+      // White background: the SVG itself is transparent, which shows black in many viewers.
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
+      URL.revokeObjectURL(svgUrl);
 
-      // Trigger download
-      const pngDataUrl = canvas.toDataURL('image/png');
-      const link = document.createElement('a');
-      link.href = pngDataUrl;
-      link.download = 'map.png';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'map.png';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }, 'image/png');
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(svgUrl);
+      console.warn('Could not render the map SVG to PNG');
     };
 
-    img.src = svgDataUrl;
+    img.src = svgUrl;
   }
 
   downloadGeojson() {

@@ -58,8 +58,11 @@ export OMP_NUM_THREADS=${OMP_NUM_THREADS:-2} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM
 export UVICORN_RELOAD=${UVICORN_RELOAD:-true} SWARM_PORT=$BACKEND_PORT
 
 cd "$BASEDIR/frontend"
+# The dev server still rebuilds when a file changes, but does not reload the open page by itself
+# (reload with F5 when you want the new build). SWARM_LIVE_RELOAD=true turns the automatic reload back on.
+LIVE_RELOAD=${SWARM_LIVE_RELOAD:-false}
 NG_BUILD_WATCH_ROOT=1 npx ng serve --host 127.0.0.1 --port "$FRONTEND_PORT" \
-  --proxy-config proxy.conf.json &
+  --live-reload="$LIVE_RELOAD" --proxy-config proxy.conf.json &
 FRONTEND_PID=$!
 trap 'kill $FRONTEND_PID 2>/dev/null || true' EXIT INT TERM
 

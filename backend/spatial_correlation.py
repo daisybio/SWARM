@@ -17,6 +17,7 @@ pre-compute or cache pairwise correlation matrices during dataset ingestion / ba
 """
 
 import re
+import weakref
 from typing import Any, Dict, List, Optional, Set, Tuple
 import numpy as np
 import pandas as pd
@@ -177,6 +178,11 @@ def _extract_raw(matrix: Any, index: int) -> np.ndarray:
     """Extract 1D float array (NaN / inf kept, so missing data can be told from zeros)."""
     if sparse.issparse(matrix):
         vec = matrix[:, index].toarray().ravel()
+    elif isinstance(matrix, pd.DataFrame):
+        # One column, not DataFrame.values (a copy of the whole table: ~100 MB for the LIANA tables).
+        vec = matrix.iloc[:, index].to_numpy()
+        if vec.dtype.kind not in "fiub":
+            return vec.ravel()  # label column: the callers reject non-numeric vectors
     else:
         vec = np.asarray(matrix[:, index]).ravel()
     # float16 / float32 matrices (X stored as float16 to save space): do all statistics in float64,
@@ -199,143 +205,349 @@ def _extract_vector(matrix: Any, index: int, missing: Optional[List[bool]] = Non
     return np.nan_to_num(vec, nan=0.0, posinf=0.0, neginf=0.0)
 
 
-def extract_all_score_features(adata: sc.AnnData) -> Dict[str, Dict[str, Any]]:
-    """
-    Scans an AnnData object for available continuous per-cell score layers:
-    1. TF Activity (AUCell / regulons)
-    2. ChromVAR Motif Deviations / z-scores
-    3. Pathway Activity (PROGENy / PROSITY)
-    4. Filtered meaningful numeric obs metadata attributes
-    """
-    features: Dict[str, Dict[str, Any]] = {}
+# ---------------------------------------------------------------------------------------------
+# Feature catalogue: every numeric per-spot quantity of a dataset (obsm tables, obs columns,
+# genes), so the correlation heatmap and the feature search can cover all of them.
+# ---------------------------------------------------------------------------------------------
 
-    # 1. TF Activity (AUCell / Decoupler / DoRothEA)
-    for obsm_key in ['aucell_scores', 'tf_activity', 'dorothea', 'tf_auc']:
-        if obsm_key in adata.obsm:
-            obsm_data = adata.obsm[obsm_key]
-            colnames = None
-            if isinstance(obsm_data, pd.DataFrame):
-                colnames = list(obsm_data.columns)
-                matrix = obsm_data.values
-            elif f"{obsm_key}_colnames" in adata.uns:
-                colnames = list(adata.uns[f"{obsm_key}_colnames"])
-                matrix = obsm_data
-            elif f"{obsm_key}_names" in adata.uns:
-                colnames = list(adata.uns[f"{obsm_key}_names"])
-                matrix = obsm_data
-            else:
-                matrix = obsm_data
-                colnames = [f"TF_{i}" for i in range(matrix.shape[1])]
+# obsm table -> (category id, label shown in the UI, prefix of the feature name). The category ids
+# "tf_activity", "chromvar" and "pathway" are what the frontend's map-sync already understands; every
+# other table is its own category named after its obsm key, so a feature id `<category>::<column>`
+# is also a valid `<obsm key>::<column>` id for resolve_feature_or_dynamic.
+_TABLE_LABELS: Dict[str, Tuple[str, str, str]] = {
+    "aucell_scores_genie3": ("tf_activity", "TF-GRN AUCell", "TF"),
+    "aucell_scores": ("tf_activity", "TF-GRN AUCell", "TF"),
+    "tf_activity": ("tf_activity", "TF-GRN AUCell", "TF"),
+    "dorothea": ("tf_activity", "TF-GRN AUCell", "TF"),
+    "tf_auc": ("tf_activity", "TF-GRN AUCell", "TF"),
+    "viper_scores_genie3": ("viper_scores_genie3", "TF-GRN VIPER", "VIPER"),
+    "spongeffects_ssGSEA_scores_genie3": ("spongeffects_ssGSEA_scores_genie3", "TF-GRN ssGSEA", "ssGSEA"),
+    "spongeffects_GSVA_scores_genie3": ("spongeffects_GSVA_scores_genie3", "TF-GRN GSVA", "GSVA"),
+    "aucell_scores_sponge": ("aucell_scores_sponge", "SPONGE AUCell", "SPONGE AUCell"),
+    "viper_scores_sponge": ("viper_scores_sponge", "SPONGE VIPER", "SPONGE VIPER"),
+    "spongeffects_ssGSEA_scores_sponge": ("spongeffects_ssGSEA_scores_sponge", "SPONGE ssGSEA", "SPONGE ssGSEA"),
+    "spongeffects_GSVA_scores_sponge": ("spongeffects_GSVA_scores_sponge", "SPONGE GSVA", "SPONGE GSVA"),
+    "chromvar_spot_scores": ("chromvar", "ChromVAR motif", "Motif"),
+    "chromvar_deviations": ("chromvar", "ChromVAR motif", "Motif"),
+    "chromvar_zscores": ("chromvar", "ChromVAR motif", "Motif"),
+    "chromvar": ("chromvar", "ChromVAR motif", "Motif"),
+    "motif_deviations": ("chromvar", "ChromVAR motif", "Motif"),
+    "pathway_activity_score_mlm": ("pathway", "Pathway (PROGENy)", "Pathway"),
+    "pathway_activity": ("pathway", "Pathway (PROGENy)", "Pathway"),
+    "progeny": ("pathway", "Pathway (PROGENy)", "Pathway"),
+    "pathway_scores": ("pathway", "Pathway (PROGENy)", "Pathway"),
+    "pathway_activity_padj_mlm": ("pathway_activity_padj_mlm", "Pathway adj. p-value", "Pathway padj"),
+    "cell_comp_tf_activity_score_ulm": ("cell_comp_tf_activity_score_ulm", "TF activity (ULM)", "TF ULM"),
+    "cell_comp_tf_activity_padj_ulm": ("cell_comp_tf_activity_padj_ulm", "TF activity adj. p-value (ULM)", "TF ULM padj"),
+    "cell_comp_tf_activity_cosine_similarity": ("cell_comp_tf_activity_cosine_similarity", "Cell type - TF similarity", "Cell type-TF"),
+    "ligand_receptor_cosine_similarity": ("ligand_receptor_cosine_similarity", "Ligand-receptor similarity", "LR"),
+    "ligand_receptor_p_value": ("ligand_receptor_p_value", "Ligand-receptor p-value", "LR p"),
+    "ligand_receptor_nmf_factors": ("ligand_receptor_nmf_factors", "Ligand-receptor NMF factor", "LR factor"),
+    "tangram_ct_pred": ("tangram_ct_pred", "Cell-type abundance (Tangram)", "Cell type"),
+}
 
-            for idx, col in enumerate(colnames):
-                fid = f"tf_activity::{col}"
-                col_name = str(col)
-                symbol = col_name.replace("TF_", "").strip()
-                features[fid] = {
-                    "id": fid,
-                    "name": f"TF: {col_name}",
-                    "category": "tf_activity",
-                    "symbol": symbol.upper(),
-                    "obsm_key": obsm_key,
-                    "col_idx": idx
-                }
+# Display order of the categories in the heatmap (anything not listed follows alphabetically).
+_CATEGORY_ORDER = [
+    "obs_metadata", "gene_expression", "tangram_ct_pred", "pathway", "tf_activity",
+    "viper_scores_genie3", "spongeffects_ssGSEA_scores_genie3", "spongeffects_GSVA_scores_genie3",
+    "cell_comp_tf_activity_score_ulm", "chromvar", "ligand_receptor_nmf_factors",
+    "ligand_receptor_cosine_similarity", "cell_comp_tf_activity_cosine_similarity",
+]
 
-    # 2. ChromVAR Motif Deviations / z-scores
-    for obsm_key in ['chromvar_deviations', 'chromvar_zscores', 'chromvar', 'motif_deviations']:
-        if obsm_key in adata.obsm:
-            obsm_data = adata.obsm[obsm_key]
-            colnames = None
-            if isinstance(obsm_data, pd.DataFrame):
-                colnames = list(obsm_data.columns)
-                matrix = obsm_data.values
-            elif f"{obsm_key}_colnames" in adata.uns:
-                colnames = list(adata.uns[f"{obsm_key}_colnames"])
-                matrix = obsm_data
-            elif f"{obsm_key}_names" in adata.uns:
-                colnames = list(adata.uns[f"{obsm_key}_names"])
-                matrix = obsm_data
-            else:
-                matrix = obsm_data
-                colnames = [f"Motif_{i}" for i in range(matrix.shape[1])]
+# Tables of significance values: searchable, but not part of the default heatmap.
+_NON_DEFAULT_MARKERS = ("padj", "p_value", "pvalue")
 
-            for idx, col in enumerate(colnames):
-                fid = f"chromvar::{col}"
-                col_name = str(col)
-                symbol = col_name.replace("Motif_", "").replace("_zscore", "").strip()
-                features[fid] = {
-                    "id": fid,
-                    "name": f"Motif: {col_name}",
-                    "category": "chromvar",
-                    "symbol": symbol.upper(),
-                    "obsm_key": obsm_key,
-                    "col_idx": idx
-                }
+# TF scores of the same regulon computed by different methods are not independent of each other.
+_TF_SCORE_CATEGORIES = {
+    "tf_activity", "viper_scores_genie3", "spongeffects_ssGSEA_scores_genie3",
+    "spongeffects_GSVA_scores_genie3", "cell_comp_tf_activity_score_ulm",
+}
 
-    # 3. Pathway Activity
-    for obsm_key in ['pathway_activity', 'progeny', 'pathway_scores']:
-        if obsm_key in adata.obsm:
-            obsm_data = adata.obsm[obsm_key]
-            colnames = None
-            if isinstance(obsm_data, pd.DataFrame):
-                colnames = list(obsm_data.columns)
-                matrix = obsm_data.values
-            elif f"{obsm_key}_colnames" in adata.uns:
-                colnames = list(adata.uns[f"{obsm_key}_colnames"])
-                matrix = obsm_data
-            else:
-                matrix = obsm_data
-                colnames = [f"Pathway_{i}" for i in range(matrix.shape[1])]
+DEFAULT_PER_CATEGORY = 25
+MAX_PER_CATEGORY = 200
+MAX_EXTRA_FEATURES = 60
+MAX_MATRIX_FEATURES = 600  # hard cap on the heatmap size
+MIN_MATRIX_FEATURES = 40
+# n_features * n_cells budget of the float32 matrices (keeps the 186k-cell Xenium sets at a few hundred MB)
+FEATURE_CELL_BUDGET = 4e7
 
-            for idx, col in enumerate(colnames):
-                fid = f"pathway::{col}"
-                col_name = str(col)
-                features[fid] = {
-                    "id": fid,
-                    "name": f"Pathway: {col_name}",
-                    "category": "pathway",
-                    "symbol": col_name.upper(),
-                    "obsm_key": obsm_key,
-                    "col_idx": idx
-                }
 
-    # 4. Meaningful Continuous Numeric Obs Attributes (strictly filtered)
+def _category_rank(category: str) -> Tuple[int, str]:
+    return (_CATEGORY_ORDER.index(category), category) if category in _CATEGORY_ORDER else (len(_CATEGORY_ORDER), category)
+
+
+def _array_column_names(adata: sc.AnnData, key: str, n_cols: int) -> Optional[List[str]]:
+    """Column names of a plain-array obsm table (None when there are none: embeddings etc.)."""
+    for uns_key in (f"{key}_colnames", f"{key}_names"):
+        if uns_key in adata.uns:
+            names = [str(n) for n in list(adata.uns[uns_key])]
+            if len(names) == n_cols:
+                return names
+    if key.startswith("chromvar") and "chromvar_motifs" in adata.uns:
+        names = [str(n) for n in list(np.asarray(adata.uns["chromvar_motifs"]))]
+        if len(names) == n_cols:
+            return names
+    return None
+
+
+class FeatureCatalog:
+    """Index of the numeric features of one AnnData: features (id -> info) and categories
+    (category -> label/ids). Built from names and dtypes only, no data is read; variances are
+    computed lazily and cached."""
+
+    def __init__(self) -> None:
+        self.features: Dict[str, Dict[str, Any]] = {}
+        self.categories: Dict[str, Dict[str, Any]] = {}
+        self._variances: Dict[str, np.ndarray] = {}
+        self._genes: Optional[Tuple[List[str], np.ndarray]] = None
+        self._gene_names_lower: Optional[List[str]] = None
+
+    def add(self, info: Dict[str, Any], label: str, default: bool) -> None:
+        self.features[info["id"]] = info
+        cat = self.categories.setdefault(
+            info["category"], {"category": info["category"], "label": label, "default": default, "ids": []}
+        )
+        cat["ids"].append(info["id"])
+
+
+def _build_catalog(adata: sc.AnnData) -> FeatureCatalog:
+    catalog = FeatureCatalog()
+
+    # obsm tables
+    for key in list(adata.obsm.keys()):
+        if key.startswith("X_") or key in ("spatial", "spatial_grid"):
+            continue
+        table = adata.obsm[key]
+        category, label, prefix = _TABLE_LABELS.get(key, (key, key.replace("_", " ").title(), key.replace("_", " ").title()))
+        if isinstance(table, pd.DataFrame):
+            names = [str(c) for c in table.columns]
+            numeric = [pd.api.types.is_numeric_dtype(t) for t in table.dtypes]
+        else:
+            if sparse.issparse(table) or getattr(table, "ndim", 0) != 2 or not np.issubdtype(table.dtype, np.number):
+                continue
+            names = _array_column_names(adata, key, table.shape[1])
+            if names is None:
+                continue  # unnamed arrays are embeddings, not features
+            numeric = [True] * len(names)
+        default = not any(m in key.lower() for m in _NON_DEFAULT_MARKERS)
+        for idx, (name, ok) in enumerate(zip(names, numeric)):
+            fid = f"{category}::{name}"
+            if not ok or not name or "::" in name or fid in catalog.features:
+                continue
+            symbol = name.replace("Motif_", "").replace("_zscore", "").replace("TF_", "").strip().upper()
+            catalog.add(
+                {
+                    "id": fid, "name": f"{prefix}: {name}", "category": category, "label": label,
+                    "symbol": symbol, "obsm_key": key, "col_idx": idx, "column": name,
+                },
+                label, default,
+            )
+
+    # obs columns (continuous attributes, strictly filtered)
     for col in adata.obs.columns:
         if is_spatial_or_identifier_key(col) or is_reserved_tab_key(col):
             continue
-
-        # Only select numeric columns
         if not pd.api.types.is_numeric_dtype(adata.obs[col]):
             continue
-
-        col_series = pd.to_numeric(adata.obs[col], errors='coerce').dropna()
-        if len(col_series) < 2 or col_series.nunique() <= 1:
+        col_series = pd.to_numeric(adata.obs[col], errors="coerce").dropna()
+        if len(col_series) < 2 or col_series.nunique() <= 1 or float(col_series.var()) <= 1e-12:
             continue
+        catalog.add(
+            {
+                "id": f"obs::{col}", "name": f"Obs: {col.replace('_', ' ').title()}", "category": "obs_metadata",
+                "label": "Observation attribute", "symbol": col.upper(), "obs_col": col, "column": col,
+            },
+            "Observation attribute", True,
+        )
+    return catalog
 
-        var_val = float(col_series.var())
-        if var_val <= 1e-12:
+
+_CATALOGS: "weakref.WeakKeyDictionary[Any, FeatureCatalog]" = weakref.WeakKeyDictionary()
+
+
+def get_feature_catalog(adata: sc.AnnData) -> FeatureCatalog:
+    """The (cached) feature catalogue of an AnnData."""
+    try:
+        cached = _CATALOGS.get(adata)
+        if cached is not None:
+            return cached
+    except TypeError:
+        cached = None
+    catalog = _build_catalog(adata)
+    try:
+        _CATALOGS[adata] = catalog
+    except TypeError:
+        pass
+    return catalog
+
+
+def extract_all_score_features(adata: sc.AnnData) -> Dict[str, Dict[str, Any]]:
+    """All numeric obsm / obs features of the dataset (id -> info); see FeatureCatalog."""
+    return get_feature_catalog(adata).features
+
+
+def _column_block(table: Any, col_idx: np.ndarray) -> np.ndarray:
+    if isinstance(table, pd.DataFrame):
+        return table.iloc[:, col_idx].to_numpy(dtype=np.float64, na_value=np.nan)
+    return np.asarray(table[:, col_idx], dtype=np.float64)
+
+
+def _category_variances(adata: sc.AnnData, catalog: FeatureCatalog, category: str) -> np.ndarray:
+    """Variance of each feature of a category (same order as its ids), in column blocks."""
+    cached = catalog._variances.get(category)
+    if cached is not None:
+        return cached
+    ids = catalog.categories[category]["ids"]
+    out = np.zeros(len(ids), dtype=np.float64)
+    by_table: Dict[str, List[Tuple[int, int]]] = {}
+    for pos, fid in enumerate(ids):
+        info = catalog.features[fid]
+        if "obs_col" in info:
+            raw = pd.to_numeric(adata.obs[info["obs_col"]], errors="coerce").to_numpy(dtype=np.float64)
+            out[pos] = float(np.nanvar(raw)) if np.isfinite(raw).any() else 0.0
+        else:
+            by_table.setdefault(info["obsm_key"], []).append((pos, info["col_idx"]))
+    for key, pairs in by_table.items():
+        table = adata.obsm[key]
+        positions = np.array([p for p, _ in pairs])
+        cols = np.array([c for _, c in pairs])
+        for start in range(0, len(cols), 512):
+            block = _column_block(table, cols[start:start + 512])
+            with np.errstate(all="ignore"):
+                var = np.nanvar(block, axis=0)
+            out[positions[start:start + 512]] = np.nan_to_num(var, nan=0.0)
+    catalog._variances[category] = out
+    return out
+
+
+def _gene_variances(adata: sc.AnnData, catalog: FeatureCatalog) -> Tuple[List[str], np.ndarray]:
+    """(gene names, expression variance) of the main expression matrix; empty when unavailable."""
+    if catalog._genes is not None:
+        return catalog._genes
+    names: List[str] = []
+    var = np.zeros(0)
+    try:
+        X = adata.X
+        if X is not None and adata.n_vars > 0:
+            if sparse.issparse(X):
+                X64 = X.astype(np.float64)
+                mean = np.asarray(X64.mean(axis=0)).ravel()
+                sq = np.asarray(X64.multiply(X64).mean(axis=0)).ravel()
+                var = sq - mean ** 2
+            else:
+                var = np.zeros(adata.n_vars)
+                for start in range(0, adata.n_vars, 512):
+                    var[start:start + 512] = np.nanvar(
+                        np.asarray(X[:, start:start + 512], dtype=np.float64), axis=0)
+            names = [str(g) for g in adata.var_names]
+    except Exception as exc:  # a huge or unusual X must not break the whole matrix
+        print(f"[spatial_correlation] gene variances unavailable: {type(exc).__name__}: {exc}")
+        names, var = [], np.zeros(0)
+    catalog._genes = (names, np.nan_to_num(var, nan=0.0))
+    return catalog._genes
+
+
+def _select_default_ids(
+    adata: sc.AnnData, catalog: FeatureCatalog, categories: Optional[List[str]],
+    per_category: int, max_features: int,
+) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """Features shown by default: per category the `per_category` most variable ones (all of them
+    for small categories), shrunk until the heatmap fits `max_features`. Returns (ids, one summary
+    row per available category)."""
+    wanted = set(categories) if categories else None
+
+    def pick(limit: int) -> Dict[str, List[str]]:
+        picked: Dict[str, List[str]] = {}
+        for category, info in catalog.categories.items():
+            if (wanted is not None and category not in wanted) or (wanted is None and not info["default"]):
+                continue
+            ids = info["ids"]
+            var = _category_variances(adata, catalog, category)
+            order = [i for i in np.argsort(-var, kind="stable") if var[i] > 1e-12]
+            cap = limit * 2 if category == "obs_metadata" else limit
+            picked[category] = [ids[i] for i in sorted(order[:cap])]
+        if wanted is None or "gene_expression" in wanted:
+            names, gvar = _gene_variances(adata, catalog)
+            if len(names):
+                order = [i for i in np.argsort(-gvar, kind="stable")[:limit] if gvar[i] > 1e-12]
+                picked["gene_expression"] = [f"gene_expression::{names[i]}" for i in order]
+        return picked
+
+    limit = per_category
+    picked = pick(limit)
+    while sum(len(v) for v in picked.values()) > max_features and limit > 3:
+        limit = max(3, int(limit * 0.7))
+        picked = pick(limit)
+
+    ids: List[str] = []
+    for category in sorted(picked, key=_category_rank):
+        ids.extend(picked[category])
+
+    names, _ = _gene_variances(adata, catalog)
+    summary = []
+    for category in sorted(set(catalog.categories) | {"gene_expression"}, key=_category_rank):
+        if category == "gene_expression":
+            if not len(names):
+                continue
+            label, total, default = "Gene expression", len(names), True
+        else:
+            info = catalog.categories[category]
+            label, total, default = info["label"], len(info["ids"]), info["default"]
+        summary.append({
+            "category": category, "label": label, "n_total": total,
+            "n_shown": len(picked.get(category, [])), "default": default,
+        })
+    return ids, summary
+
+
+def search_features(adata: sc.AnnData, query: str = "", category: Optional[str] = None, limit: int = 30) -> Dict[str, Any]:
+    """Case-insensitive substring search over every feature name (obsm tables, obs columns and genes).
+    Exact matches first, then prefix matches, then the rest. With an empty query and a category,
+    lists that category's first entries."""
+    catalog = get_feature_catalog(adata)
+    q = query.strip().lower()
+    hits: List[Tuple[int, int, Dict[str, Any]]] = []
+
+    def consider(name: str, info: Dict[str, Any]) -> None:
+        lower = name.lower()
+        if q and q not in lower:
+            return
+        rank = 0 if lower == q else 1 if lower.startswith(q) else 2
+        if not catalog.categories.get(info["category"], {"default": True})["default"]:
+            rank += 3  # significance tables after the scores themselves
+        hits.append((rank, len(name), info))
+
+    for fid, info in catalog.features.items():
+        if category and info["category"] != category:
             continue
+        consider(info.get("column") or info["name"], info)
 
-        pretty_label = col.replace("_", " ").title()
-        fid = f"obs::{col}"
-        features[fid] = {
-            "id": fid,
-            "name": f"Obs: {pretty_label}",
-            "category": "obs_metadata",
-            "symbol": col.upper(),
-            "obs_col": col
-        }
+    if not category or category == "gene_expression":
+        if catalog._gene_names_lower is None:
+            genes = set(map(str, adata.var_names))
+            if adata.raw is not None:
+                genes.update(map(str, adata.raw.var_names))
+            catalog._gene_names_lower = sorted(genes)
+        for gene in catalog._gene_names_lower:
+            if q and q not in gene.lower():
+                continue
+            consider(gene, {"id": f"gene_expression::{gene}", "name": f"Gene: {gene}", "category": "gene_expression",
+                            "label": "Gene expression", "column": gene})
 
-    return features
+    hits.sort(key=lambda h: (h[0], h[1], h[2]["id"]))
+    return {
+        "features": [
+            {"id": i["id"], "name": i["name"], "category": i["category"], "label": i["label"]}
+            for _, _, i in hits[:limit]
+        ],
+        "total": len(hits),
+    }
 
 
 def get_feature_vector(adata: sc.AnnData, feature_info: Dict[str, Any], missing: Optional[List[bool]] = None) -> np.ndarray:
     """Retrieves the 1D numeric vector for a given feature_info dict from AnnData."""
     if "obsm_key" in feature_info:
-        obsm_data = adata.obsm[feature_info["obsm_key"]]
-        if isinstance(obsm_data, pd.DataFrame):
-            matrix = obsm_data.values
-        else:
-            matrix = obsm_data
+        matrix = adata.obsm[feature_info["obsm_key"]]  # DataFrames are indexed per column in _extract_raw
         return _extract_vector(matrix, feature_info["col_idx"], missing)
     elif "obs_col" in feature_info:
         raw = pd.to_numeric(adata.obs[feature_info["obs_col"]], errors='coerce').values.astype(float)
@@ -429,97 +641,137 @@ def check_circularity_dependency(feat_a: Dict[str, Any], feat_b: Dict[str, Any])
             return False, "Independent multiomic cross-layer (RNA Regulon vs ATAC Motif)"
         if cat_a == cat_b:
             return True, f"Both metrics measure the same symbol '{sym_a}' in the same layer"
+        if cat_a in _TF_SCORE_CATEGORIES and cat_b in _TF_SCORE_CATEGORIES:
+            return True, f"Two scores of the same regulon '{sym_a}' (different methods)"
 
     return False, "Independent cross-layer comparison"
 
 
-def compute_spatial_correlation_matrix(adata: sc.AnnData, selected_genes=None) -> Dict[str, Any]:
+def compute_spatial_correlation_matrix(
+    adata: sc.AnnData,
+    selected_genes=None,
+    extra_features: Optional[List[str]] = None,
+    categories: Optional[List[str]] = None,
+    per_category: int = DEFAULT_PER_CATEGORY,
+) -> Dict[str, Any]:
     """
-    Computes full pairwise spatial correlation summary matrices for all available features.
-    Fully vectorized in NumPy / SciPy for sub-50ms performance.
+    Pairwise Pearson / bivariate Moran's I matrices over a selection of the dataset's features.
+
+    The selection is every category of the feature catalogue (obs attributes, genes, cell-type
+    abundances, pathways, TF scores of every method, ChromVAR motifs, ligand-receptor scores, ...)
+    with its `per_category` most variable features (all of a small category), shrunk so the matrix
+    stays within a size budget that depends on the number of cells; `categories` restricts it to
+    some categories (also the significance tables that are off by default). `selected_genes` and
+    `extra_features` (feature ids as listed by search_features) are always added on top.
     """
-    features = extract_all_score_features(adata)
+    catalog = get_feature_catalog(adata)
+    features = catalog.features
+    n_obs = adata.n_obs
+    per_category = int(min(max(per_category, 3), MAX_PER_CATEGORY))
 
-    # Existing obs and score features
-    feat_list = list(features.values())
-    vectors = [get_feature_vector(adata, f) for f in feat_list]
+    requested = [f"gene_expression::{g}" for g in dict.fromkeys(selected_genes or [])]
+    requested += [f for f in dict.fromkeys(extra_features or []) if f not in requested]
 
-    # Add selected genes on demand
-    for gene in dict.fromkeys(selected_genes or []):
-        # resolve_feature_or_dynamic does the (case-insensitive) gene lookup and raises a
-        # CorrelationError (gene_not_found / gene_ambiguous) that the route turns into a JSON error.
-        feature_id = f"gene_expression::{gene}"
+    max_features = int(min(MAX_MATRIX_FEATURES, max(MIN_MATRIX_FEATURES, FEATURE_CELL_BUDGET // max(1, n_obs))))
+    default_ids, category_summary = _select_default_ids(
+        adata, catalog, categories, per_category, max(MIN_MATRIX_FEATURES // 2, max_features - len(requested)))
 
-        gene_info, gene_vector = resolve_feature_or_dynamic(
-            adata,
-            feature_id,
-            features
-        )
-
-        feat_list.append(gene_info)
-        vectors.append(gene_vector)
+    feat_list: List[Dict[str, Any]] = []
+    vectors: List[np.ndarray] = []
+    for feature_id in list(dict.fromkeys(default_ids + requested)):
+        try:
+            # resolve_feature_or_dynamic does the (case-insensitive) gene lookup and raises a
+            # CorrelationError (gene_not_found / gene_ambiguous / ...) that the route turns into a
+            # JSON error; catalogue ids resolve without any lookup.
+            info, vec = resolve_feature_or_dynamic(adata, feature_id, features)
+        except CorrelationError:
+            if feature_id in requested:
+                raise  # the user asked for this one: say what is wrong with it
+            continue  # a default pick that cannot be read must not break the whole heatmap
+        feat_list.append(info)
+        vectors.append(vec)
 
     n_feats = len(feat_list)
-
     if n_feats == 0:
         return {
-            "features": [],
-            "pearson_matrix": [],
-            "moran_matrix": [],
-            "circularity_matrix": []
+            "features": [], "pearson_matrix": [], "moran_matrix": [], "circularity_pairs": [],
+            "categories": category_summary, "per_category": per_category, "max_features": max_features,
         }
-    W = build_spatial_weight_matrix(adata)
-    n_obs = adata.n_obs
 
-    # Standardize all vectors
-    z_vectors = []
-    for v in vectors:
+    # Group by category (display order), keeping the variance order inside each category.
+    order = sorted(range(n_feats), key=lambda i: (_category_rank(feat_list[i]["category"]), i))
+    feat_list = [feat_list[i] for i in order]
+    vectors = [vectors[i] for i in order]
+
+    W = build_spatial_weight_matrix(adata)
+
+    # Standardised vectors, float32: n_features x n_cells stays small even for 186k cells.
+    Z = np.zeros((n_feats, n_obs), dtype=np.float32)
+    for i, v in enumerate(vectors):
         std = float(np.std(v))
         if std > 0:
-            z = (v - np.mean(v)) / std
-        else:
-            z = np.zeros_like(v)
-        z_vectors.append(z)
+            Z[i] = (v - np.mean(v)) / std
+    del vectors
 
-    # 1. Pearson matrix (vectorized dot product of normalized Z)
-    Z = np.array(z_vectors)  # shape (n_feats, n_obs)
     if n_obs > 1:
         pearson_mat = np.dot(Z, Z.T) / (n_obs - 1)
         pearson_mat = np.clip(np.nan_to_num(pearson_mat, nan=0.0), -1.0, 1.0)
     else:
-        pearson_mat = np.zeros((n_feats, n_feats), dtype=float)
+        pearson_mat = np.zeros((n_feats, n_feats), dtype=np.float32)
 
-    # 2. Bivariate Moran's I matrix (precompute W.dot(z) once per feature: n_feats multiplications total)
-    moran_mat = np.zeros((n_feats, n_feats), dtype=float)
+    # Bivariate Moran's I: moran[i, j] = z_i . (W z_j) / (n - 1), W applied in feature blocks.
+    moran_mat = np.zeros((n_feats, n_feats), dtype=np.float32)
     if n_obs > 1 and W.nnz > 0:
-        W_z = np.array([W.dot(z) for z in z_vectors])  # shape (n_feats, n_obs)
-        moran_mat = np.dot(Z, W_z.T) / (n_obs - 1)
+        for start in range(0, n_feats, 32):
+            block = Z[start:start + 32]
+            Wz = np.asarray(W.dot(block.T.astype(np.float64)), dtype=np.float32)  # (n_obs, b)
+            moran_mat[:, start:start + 32] = np.dot(Z, Wz) / (n_obs - 1)
         moran_mat = np.clip(np.nan_to_num(moran_mat, nan=0.0), -1.0, 1.0)
 
-    # 3. Circularity matrix
-    circ_mat = []
-    for i in range(n_feats):
-        circ_row = []
-        for j in range(n_feats):
-            is_circ, reason = check_circularity_dependency(feat_list[i], feat_list[j])
-            circ_row.append({"is_dependent": is_circ, "reason": reason})
-        circ_mat.append(circ_row)
+    # Dependency warnings, only the dependent pairs (not a full n x n matrix of dicts).
+    circularity_pairs: List[List[Any]] = []
+    by_symbol: Dict[str, List[int]] = {}
+    for i, f in enumerate(feat_list):
+        sym = str(f.get("symbol", "")).upper()
+        if sym:
+            by_symbol.setdefault(sym, []).append(i)
+    for members in by_symbol.values():
+        for a in range(len(members)):
+            for b in range(a + 1, len(members)):
+                i, j = members[a], members[b]
+                is_dep, reason = check_circularity_dependency(feat_list[i], feat_list[j])
+                if is_dep:
+                    circularity_pairs.append([i, j, reason])
+                    circularity_pairs.append([j, i, reason])
 
-    feature_meta = [
-        {
-            "id": f["id"],
-            "name": f["name"],
-            "category": f["category"],
-            "symbol": f.get("symbol", "")
+    feature_meta = []
+    for f in feat_list:
+        meta = {
+            "id": f["id"], "name": f["name"], "category": f["category"], "symbol": f.get("symbol", ""),
+            "label": f.get("label")
+            or ("Gene expression" if f["category"] == "gene_expression" else None)
+            or (catalog.categories.get(f["category"], {}).get("label"))
+            or f["category"],
         }
-        for f in feat_list
-    ]
+        for key in ("obsm_key", "column"):
+            if f.get(key) is not None:
+                meta[key] = f[key]
+        feature_meta.append(meta)
+
+    shown: Dict[str, int] = {}
+    for f in feat_list:
+        shown[f["category"]] = shown.get(f["category"], 0) + 1
+    for row in category_summary:
+        row["n_shown"] = shown.get(row["category"], 0)
 
     return {
         "features": feature_meta,
-        "pearson_matrix": pearson_mat.tolist(),
-        "moran_matrix": moran_mat.tolist(),
-        "circularity_matrix": circ_mat
+        "pearson_matrix": np.round(pearson_mat, 3).tolist(),
+        "moran_matrix": np.round(moran_mat, 3).tolist(),
+        "circularity_pairs": circularity_pairs,
+        "categories": category_summary,
+        "per_category": per_category,
+        "max_features": max_features,
     }
 
 
@@ -531,7 +783,7 @@ def extract_obsm_vector(adata: sc.AnnData, obsm_key: str, col_identifier: Any, m
     matrix = None
     if isinstance(obsm_data, pd.DataFrame):
         colnames = list(obsm_data.columns)
-        matrix = obsm_data.values
+        matrix = obsm_data  # indexed per column by _extract_raw (no copy of the whole table)
     elif f"{obsm_key}_colnames" in adata.uns:
         colnames = list(adata.uns[f"{obsm_key}_colnames"])
         matrix = obsm_data
@@ -540,7 +792,10 @@ def extract_obsm_vector(adata: sc.AnnData, obsm_key: str, col_identifier: Any, m
         matrix = obsm_data
     else:
         matrix = obsm_data
-        if hasattr(matrix, 'shape') and len(matrix.shape) == 2:
+        names = _array_column_names(adata, obsm_key, matrix.shape[1]) if hasattr(matrix, 'shape') and len(matrix.shape) == 2 else None
+        if names is not None:
+            colnames = names
+        elif hasattr(matrix, 'shape') and len(matrix.shape) == 2:
             colnames = [str(i) for i in range(matrix.shape[1])]
 
     def _extract_if_numeric(idx: int) -> Optional[np.ndarray]:

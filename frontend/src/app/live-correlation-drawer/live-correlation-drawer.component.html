@@ -15,9 +15,9 @@
 
     <!-- Active Pair Subheader -->
     <div class="pair-subheader" *ngIf="featureA && featureB">
-      <span class="feat-badge map1">{{ nameA }}</span>
+      <span class="feat-badge map1" [matTooltip]="nameA" matTooltipPosition="above">{{ nameA }}</span>
       <span class="vs-label">vs</span>
-      <span class="feat-badge map2">{{ nameB }}</span>
+      <span class="feat-badge map2" [matTooltip]="nameB" matTooltipPosition="above">{{ nameB }}</span>
     </div>
 
     <!-- Scrollable Body -->

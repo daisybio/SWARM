@@ -65,6 +65,10 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 const EMPTY_DGEA_LEVELS: string[] = [];
 const EMPTY_DGEA_COMPARISONS: { [key: string]: any } = {};
 const EMPTY_TABLE_DATA: TableData = {};
+/** Per-spot columns that hold a cell type, in order of preference (first one the dataset has wins). */
+const CELL_TYPE_PROPERTIES = ['cell_type', 'tangram_ct', 'c2l_top_coarse'];
+/** Property names that denote a clustering / label: integer codes in such a column are categories. */
+const CATEGORICAL_NAME_HINT = /(leiden|louvain|cluster|niche|domain|annotation|label|cell_?type)/i;
 
 export { LEIDEN_CLUSTER_PALETTE };
 
@@ -285,6 +289,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
    * Score and padj columns share one property, so this is how the map knows a view holds padj. */
   private loadedColumnByView: { [view: string]: string } = {};
   private loadedColumnByViewCompare: { [view: string]: string } = {};
+  /** The table row (gene, TF, motif, pathway, ligand-receptor pair, ...) last painted into each view's map
+   * property: the legend names it, so it is clear which row the colours show. */
+  private loadedItemByView: { [view: string]: string } = {};
+  private loadedItemByViewCompare: { [view: string]: string } = {};
 
   /** True when the map is currently coloured by an adjusted p-value column (shown as -log10). */
   public isPadjView(compare: boolean = false, view?: string): boolean {
@@ -356,6 +364,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
 
   public clusterCells: CellFeature[] = [];
+  /** Which column the cluster panel's cell type distribution was computed from ('' = none). */
+  public clusterCellTypeProperty = '';
+  public compareClusterCellTypeProperty = '';
   public clusterCellsCompare: CellFeature[] = [];
   public clusterCellTypes: {
     type: string;
@@ -772,6 +783,12 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   onDatasetSelected(dataset: Dataset | null, isCompare: boolean = false): void {
+    // The legend names the table row on the map: a row of the old dataset must not stay on the new one.
+    if (isCompare) {
+      this.loadedItemByViewCompare = {};
+    } else {
+      this.loadedItemByView = {};
+    }
     if (isCompare) {
       // Just emit to the service. The listener in ngOnInit will catch it.
       this.datasetService.selectDatasetCompare(dataset);
@@ -1109,6 +1126,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   private selectNestedTabByLabel(tabLabel: string, compare: boolean): void {
     const outerGroup = compare ? this.tabGroupCompare : this.tabGroup;
     if (!outerGroup) return;
+    // The tab-change events this selection causes (also the retried ones) are the code's, not the
+    // user's: onTabChange must not let them change the map colouring (see isProgrammaticTabChange).
+    this.programmaticTabJumpUntil = Date.now() + 600;
 
     const categoryIndex = TAB_CATEGORIES.findIndex(cat =>
       cat.tabs.some(t => t.trim().toLowerCase() === tabLabel.trim().toLowerCase())
@@ -1199,8 +1219,12 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       this.activeTabLabel = tabLabel;
     }
     this.syncClusterHighlight(compare);
+    const programmatic = this.isProgrammaticTabChange;
 
     if (tabLabel === 'Cluster Information') {
+      // Reached by a jump of the code with a continuous colouring (e.g. a spatial-correlation feature
+      // on the map): leave the colouring alone, there is no cluster grouping to show.
+      if (programmatic && !this.isActiveCategorical(compare)) return;
       if (compare) {
         // Only fall back to Leiden if nothing categorical is already selected — don't clobber
         // the user's own choice of a different categorical property.
@@ -1248,15 +1272,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     if (tabLabel === 'DGEA') {
+      // Analysis tab: the map keeps the colouring the user chose (it used to be forced to gene expression).
       if (compare) {
-        this.selectedCompareView = 'gene_expression';
         this.dgeaReadyCompare = !!this.metaCompare?.['dgea']?.[this.selectedDgeaObsColCompare];
         if (this.dgeaReadyCompare) {
           this.initDgeaSelection(true);
           setTimeout(() => this.renderDgeaHeatmap(true), 100);
         }
       } else {
-        this.selectedView = 'gene_expression';
         this.dgeaReady = !!this.meta?.['dgea']?.[this.selectedDgeaObsCol];
         if (this.dgeaReady) {
           this.initDgeaSelection(false);
@@ -1271,10 +1294,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         const probPropertyCompare = Object.keys(this.propertyAvailabilityCompare).find((prop: string) =>
           prop.toLowerCase().includes('prob') && this.propertyAvailabilityCompare[prop]
         );
-        this.selectedCompareView = probPropertyCompare || this.cellTypeView(true);
+        if (!programmatic) this.selectedCompareView = probPropertyCompare || this.cellTypeView(true);
 
         setTimeout(() => {
-          this.onColorbyPropertyChange(true, true);
+          if (!programmatic) this.onColorbyPropertyChange(true, true);
           this.loadTfGraph(true);
           this.loadPrecomputedGrnGraph(true);
           this.loadPrecomputedGrnPlots(true);
@@ -1284,10 +1307,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         const probProperty = Object.keys(this.propertyAvailability).find((prop: string) =>
           prop.toLowerCase().includes('prob') && this.propertyAvailability[prop]
         );
-        this.selectedView = probProperty || this.cellTypeView(false);
+        if (!programmatic) this.selectedView = probProperty || this.cellTypeView(false);
 
         setTimeout(() => {
-          this.onColorbyPropertyChange(false, true);
+          if (!programmatic) this.onColorbyPropertyChange(false, true);
           this.loadTfGraph(false);
           this.loadPrecomputedGrnGraph(false);
           this.loadPrecomputedGrnPlots(false);
@@ -1300,11 +1323,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       const probPropertyCompare = Object.keys(this.propertyAvailabilityCompare).find((prop: string) =>
         prop.toLowerCase().includes('prob') && this.propertyAvailabilityCompare[prop]
       );
-      this.selectedCompareView = probPropertyCompare || this.cellTypeView(true);
-
-      setTimeout(() => {
-        this.onColorbyPropertyChange(true, true);
-      }, 100);
+      if (!programmatic) {
+        this.selectedCompareView = probPropertyCompare || this.cellTypeView(true);
+        setTimeout(() => this.onColorbyPropertyChange(true, true), 100);
+      }
       return;
     }
 
@@ -1318,16 +1340,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       'Cell Composition TF Activity': 'cell_comp_tf_activity_similarity',
       'Ligand-Receptor Relationships': 'ligand_receptor_relationships',
       "ChromVar spatial correlation : Moran's I / Geary's C": 'chromvar_total_sum',
-      'Differential Motif Activity': 'cell_type',
-      'Footprints': 'cell_type',
-      'DGEA': 'gene_expression'
     };
+    // Differential Motif Activity, Footprints and DGEA are analysis tabs: they leave the map colouring alone.
 
     newView = tabMap[tabLabel] || null;
 
-    console.log('[Tab Change]', compare ? '[Compare]' : '[Main]', 'newView=', newView);
+    console.log('[Tab Change]', compare ? '[Compare]' : '[Main]', 'newView=', newView, programmatic ? '(by code: colouring kept)' : '');
 
-    if (newView) {
+    if (newView && !programmatic) {
       this.onTabColorChange(newView, compare);
     }
   }
@@ -1958,7 +1978,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         // they are present (albeit disabled) until the corresponding data
         // arrives.  This mirrors the behaviour you wanted for regulatory scores
         // without hardcoding a single property.
-        const scoreKeys = ['leiden', 'regulatory_scores', 'gene_expression'];
+        // 'spatial_feature': any obsm feature picked in the Spatial Correlation tab that has no view of its
+        // own (VIPER / ssGSEA / GSVA / ULM TF scores, Tangram cell types, ligand-receptor scores, ...).
+        const scoreKeys = ['leiden', 'regulatory_scores', 'gene_expression', 'spatial_feature'];
         const lianaKeys = [
           'ligand_receptor_relationships',
           'cell_comp_tf_activity_similarity',
@@ -1966,10 +1988,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           'pathway_activity',
         ];
 
+        // Only real attributes: no coordinates / identifiers (array_col, barcode, ...) and nothing constant or
+        // unique per spot (sample, in_tissue, ...), the same rule the Further Attributes table uses.
         const allKeys = new Set<string>(
           Object.keys(firstProps).filter((k) => {
             const val = firstProps[k];
-            return typeof val === 'string' || typeof val === 'number';
+            return (typeof val === 'string' || typeof val === 'number')
+              && !isSpatialOrIdentifierKey(k)
+              && !isUninformativeAttribute(k, featuresForProps);
           })
         );
         scoreKeys.forEach((k) => allKeys.add(k));
@@ -2416,8 +2442,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     if (!isCompare) {
       this.selectedGeneExpressionMain = selectedGene;
+      this.loadedItemByView['gene_expression'] = selectedGene;
     } else {
       this.selectedGeneExpressionCompare = selectedGene;
+      this.loadedItemByViewCompare['gene_expression'] = selectedGene;
     }
 
     this.refreshSharedGeneExpressionDomain();
@@ -2426,6 +2454,15 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   public onItemSelected(event: { gene: string; action: string }, view: string, compare: boolean = false): void {
     const selectedMap = compare ? this.selectedItemByViewCompare : this.selectedItemByView;
     selectedMap[view] = event.gene;
+    // Some tables report a table-view name (e.g. ligand_receptor_global_scores) that is not the property
+    // the map is coloured by (ligand_receptor_relationships): remember the loaded column under the map's own
+    // view too, or p-value columns would not be recognised (-log10 scale + legend) and switching back to
+    // another column would not clear that state.
+    const mapView = compare ? this.selectedCompareView : this.selectedView;
+    if (mapView && mapView !== view) {
+      (compare ? this.loadedColumnByViewCompare : this.loadedColumnByView)[mapView] = event.action;
+      (compare ? this.loadedItemByViewCompare : this.loadedItemByView)[mapView] = String(event.gene);
+    }
     this.fetchAndUpdate(event.action, event.gene, compare, view);
   }
 
@@ -2578,7 +2615,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     const allNumbers = numericValues.every((n) => Number.isFinite(n));
     const allIntegers = allNumbers && numericValues.every((n) => Number.isInteger(n));
     const uniqueIntegerCount = allIntegers ? new Set(numericValues).size : 0;
-    const shouldTreatAsCategorical = allIntegers && uniqueIntegerCount <= 20;
+    // Integer codes with few values are categories. Columns named like a clustering / label (leiden_niche,
+    // louvain_niche, cluster, domain, ...) are categories whatever the number of codes: a niche column with
+    // 30 clusters is not a gradient.
+    const shouldTreatAsCategorical =
+      allIntegers && (uniqueIntegerCount <= 20 || (CATEGORICAL_NAME_HINT.test(property) && uniqueIntegerCount <= 300));
 
     return allNumbers && !shouldTreatAsCategorical && numericValues.length > 0;
   }
@@ -4122,12 +4163,29 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     const clusterCells = compare ? this.compareClusterCells : this.clusterCells;
     if (!clusterCells || clusterCells.length === 0) return;
 
-    // Calculate cell type distribution using existing cell_type property
+    // Cell type distribution of the cluster, from the dataset's cell-type-like column (not every dataset
+    // has `cell_type`: GBM has the cell2location `c2l_top_coarse`). Cells without a value are not counted;
+    // with no such column the section stays empty and is hidden.
+    const cellTypeProperty = CELL_TYPE_PROPERTIES.find((prop) =>
+      clusterCells.some((cell) => {
+        const v = cell.properties[prop];
+        return v !== undefined && v !== null && v !== '';
+      })
+    ) ?? '';
+    if (compare) {
+      this.compareClusterCellTypeProperty = cellTypeProperty;
+    } else {
+      this.clusterCellTypeProperty = cellTypeProperty;
+    }
     const cellTypeMap = new Map<string, number>();
-    clusterCells.forEach((cell) => {
-      const cellType = cell.properties.cell_type;
-      cellTypeMap.set(cellType, (cellTypeMap.get(cellType) || 0) + 1);
-    });
+    if (cellTypeProperty) {
+      clusterCells.forEach((cell) => {
+        const cellType = cell.properties[cellTypeProperty];
+        if (cellType === undefined || cellType === null || cellType === '') return;
+        const key = String(cellType);
+        cellTypeMap.set(key, (cellTypeMap.get(key) || 0) + 1);
+      });
+    }
 
     const clusterCellTypes = Array.from(cellTypeMap.entries())
       .map(([type, count]) => ({
@@ -4460,6 +4518,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (view) {
       (compare ? this.loadedColumnByViewCompare : this.loadedColumnByView)[view] = columnName;
     }
+    // The map property this fetch fills (see propertyToUpdate below) and the row it holds, for the legend.
+    (compare ? this.loadedItemByViewCompare : this.loadedItemByView)[view || (isGeneExpression ? 'gene_expression' : 'regulatory_scores')] = index;
 
     // Determine the property name to update based on the view
     // If view is provided, use it; otherwise default to 'regulatory_scores' for backward compatibility
@@ -4547,6 +4607,31 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
               }
             }
             console.log(`[Backend] Updated compare view property '${propertyToUpdate}' from obsm["${columnName}"][${index}]`);
+          }
+
+          // The generic correlation-feature view only becomes selectable once something is painted on it.
+          if (propertyToUpdate === 'spatial_feature') {
+            (compare ? this.propertyAvailabilityCompare : this.propertyAvailability)[propertyToUpdate] = true;
+            // The tab jump that comes with a Spatial Correlation sync can reset this side to Leiden
+            // (onTabChange does that for any non-categorical view) and clear the drawer pin before this
+            // data arrives: select the view again now that its values are there, and restore the pin.
+            if ((compare ? this.selectedCompareView : this.selectedView) !== 'spatial_feature') {
+              if (compare) {
+                this.selectedCompareView = 'spatial_feature';
+              } else {
+                this.selectedView = 'spatial_feature';
+              }
+              this.onColorbyPropertyChange(compare, /* skipTabJump */ true, /* preserveFeaturePin */ true);
+            }
+            const pin = compare ? this.spatialSyncPins.compare : this.spatialSyncPins.main;
+            if (pin) {
+              if (compare) {
+                this.lastActiveFeatureCompare = pin;
+              } else {
+                this.lastActiveFeatureMain = pin;
+              }
+              this.cdr.detectChanges();
+            }
           }
 
           this.repaintBothViews();
@@ -4770,6 +4855,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     const titleText = this.translationService.translateSync(viewVariablesToUpdate.view);
     let legendTitle = titleText && String(titleText).trim() ? titleText : this.label(viewVariablesToUpdate.view);
+    // Name the table row the colours show (gene, TF, motif, pathway, pair, ...), e.g. "Gene Expression: GFAP".
+    const shownItem = (viewVariablesToUpdate.isMainView ? this.loadedItemByView : this.loadedItemByViewCompare)[viewVariablesToUpdate.view];
+    if (shownItem && viewVariablesToUpdate.getLegendType() !== 'categorical') {
+      legendTitle = `${legendTitle}: ${viewVariablesToUpdate.view === 'gene_expression' ? this.geneLabel(shownItem) : shownItem}`;
+    }
     const padjLegend = this.isPadjView(!viewVariablesToUpdate.isMainView, viewVariablesToUpdate.view);
     if (padjLegend) {
       const col = (viewVariablesToUpdate.isMainView ? this.loadedColumnByView : this.loadedColumnByViewCompare)[viewVariablesToUpdate.view];
@@ -5778,12 +5868,33 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
+  /**
+   * Tab <-> colour rules: a tab the USER clicks may set the map colouring (data tabs: Gene Expression, TF
+   * Activity, ...; Cluster Information asks for a categorical one). A tab change the CODE causes (a jump
+   * after a table "Show", a cell click, "Compare on Spatial Map", ...) never touches the colouring: the
+   * caller has just chosen the view it wants. The jump primitive stamps this; onTabChange reads it.
+   */
+  private programmaticTabJumpUntil = 0;
+  private get isProgrammaticTabChange(): boolean {
+    return Date.now() < this.programmaticTabJumpUntil;
+  }
+
+  /** The exact features the last Spatial Correlation sync pinned for the drawer, per side (see fetchAndUpdate). */
+  private spatialSyncPins: { main?: { id: string; name: string }; compare?: { id: string; name: string } } = {};
+
+  /** A Spatial Correlation feature stored in an obsm table that the map has no dedicated view for. */
+  private isGenericObsmFeature(feat: any): boolean {
+    return !!feat?.obsm_key && !!feat?.column
+      && !['tf_activity', 'chromvar', 'pathway', 'gene_expression', 'obs_metadata', 'obs'].includes(feat.category);
+  }
+
   public mapSpatialFeatureToViewProp(feat: { category: string; id: string; name: string }): string {
     if (!feat) return 'leiden';
     if (feat.category === 'tf_activity') return 'tf_activity';
     if (feat.category === 'chromvar') return 'chromvar_total_sum';
     if (feat.category === 'gene_expression') return 'gene_expression';
     if (feat.category === 'pathway') return 'pathway_activity';
+    if (this.isGenericObsmFeature(feat)) return 'spatial_feature';
     if (feat.category === 'obs_metadata' || feat.category === 'obs') {
       const parts = feat.id.split('::');
       const prop = parts[1] || parts[0] || 'leiden';
@@ -5884,6 +5995,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
             ? { action: 'chromvar_spot_scores', item, view: 'chromvar_total_sum', compare: isCompareTarget }
             : { action: 'pathway_activity_score_mlm', item, view: 'pathway_activity', compare: isCompareTarget });
         }
+      } else if (this.isGenericObsmFeature(feat)) {
+        itemLoads.push({ action: feat.obsm_key, item: feat.column, view: 'spatial_feature', compare: isCompareTarget });
       }
       const cat = feat.category;
       const sym = feat.symbol || (feat.id ? feat.id.split('::')[1] : null);
@@ -5927,13 +6040,16 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     // means its very first fetch already uses the right id instead of a wrong generic guess for one
     // render cycle (which used to happen when this was pinned only after onColorbyPropertyChange
     // ran, further down).
+    this.spatialSyncPins = {};
     if (event.featA) {
       const target = isCompare ? 'lastActiveFeatureCompare' : 'lastActiveFeatureMain';
       this[target] = { id: event.featA.id, name: event.featA.name };
+      this.spatialSyncPins[isCompare ? 'compare' : 'main'] = { id: event.featA.id, name: event.featA.name };
     }
     if (event.featB) {
       const target = isCompare ? 'lastActiveFeatureMain' : 'lastActiveFeatureCompare';
       this[target] = { id: event.featB.id, name: event.featB.name };
+      this.spatialSyncPins[isCompare ? 'main' : 'compare'] = { id: event.featB.id, name: event.featB.name };
     }
 
     // Open drawer AFTER features are set so the first API call uses the correct feature IDs.
@@ -5953,7 +6069,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       for (const l of itemLoads) {
         (l.compare ? this.selectedItemByViewCompare : this.selectedItemByView)[l.view] = l.item;
         // setPin=false: the drawer pin set above (exact feature id) must stay.
-        this.fetchAndUpdate(l.action, l.item, l.compare, l.view, false);
+        const load = () => this.fetchAndUpdate(l.action, l.item, l.compare, l.view, false);
+        if (l.view === 'spatial_feature') {
+          // Not the first thing on the compare side: the tab jump above resets the view and starts its own
+          // obsm fetch, whose request token would supersede this one (the result would be dropped).
+          setTimeout(load, 800);
+        } else {
+          load();
+        }
       }
     }, 50);
   }
