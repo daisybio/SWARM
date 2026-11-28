@@ -327,6 +327,12 @@ async def lifespan(app: FastAPI):
             sponge_files = list(ds_dir.rglob("*sponge*.csv"))
             ds_sponge = sponge_files[0] if sponge_files else ds_sponge
 
+        # A Parquet copy next to the CSV (same name) is read instead of the CSV
+        if ds_genie.with_suffix(".parquet").exists():
+            ds_genie = ds_genie.with_suffix(".parquet")
+        if ds_sponge.with_suffix(".parquet").exists():
+            ds_sponge = ds_sponge.with_suffix(".parquet")
+
         if ds_adata.exists():
             # Same loader as with a config, from a config made up of the files found
             dataset_registry.register_builtin(
@@ -996,7 +1002,16 @@ def get_subnetwork_data(file_path, gene_set, network_type):
 
     filtered_rows = []
     edge_annotations = []
-    for chunk in pd.read_csv(file_path, chunksize=10000):
+    if str(file_path).endswith(".parquet"):
+        # Parquet network: read only the rows that touch the gene set (predicate pushdown on the gene columns)
+        gene_cols = _SWARM_EDGE_COLUMNS.get(network_type)
+        if gene_cols is None:
+            return pd.DataFrame(), {}
+        genes = sorted(expanded_gene_set)
+        chunks = [pd.read_parquet(file_path, filters=[[(gene_cols[0], "in", genes)], [(gene_cols[1], "in", genes)]])]
+    else:
+        chunks = pd.read_csv(file_path, chunksize=10000)
+    for chunk in chunks:
         if network_type == "genie":
             mask = chunk["regulatoryGene"].astype(str).isin(expanded_gene_set) | chunk[
                 "targetGene"
