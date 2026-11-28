@@ -56,6 +56,22 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
 
   @Output() cellSelected = new EventEmitter<string>();
   @Output() drawerClosed = new EventEmitter<void>();
+  /** True while the main map is currently coloured with this drawer's bivariate blend. */
+  @Input() isOnMainMap: boolean = false;
+  /** "Show on main map": recolour the main map with this pair's bivariate blend (res = the
+   * already-loaded spatial_correlation_pair response, so no refetch, cross-dataset pairs included). */
+  @Output() showOnMainMapRequested = new EventEmitter<{ featA: SpatialFeatureRef; featB: SpatialFeatureRef; enabled: boolean; res?: any }>();
+
+  public toggleShowOnMainMap(): void {
+    if (!this.featureA || !this.featureB) return;
+    const enabled = !this.isOnMainMap;
+    this.showOnMainMapRequested.emit({
+      featA: { id: this.featureA.id, name: this.nameA },
+      featB: { id: this.featureB.id, name: this.nameB },
+      enabled,
+      res: enabled ? this.scatterData : undefined
+    });
+  }
 
   @ViewChild('drawerScatterContainer') scatterContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('bivariateMapContainer') bivariateMapContainer?: ElementRef<HTMLDivElement>;
@@ -77,11 +93,24 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
    * var['symbol'] casing) wins over the name the caller passed in, which is whatever the user
    * typed/clicked (e.g. "lamp5" vs "Lamp5"). */
   public get nameA(): string {
-    return this.displayName(this.featureA, this.scatterData?.feature_a);
+    return this.sameFeatureAcrossDatasets ? this.datasetLabelA! : this.displayName(this.featureA, this.scatterData?.feature_a);
   }
 
   public get nameB(): string {
-    return this.displayName(this.featureB, this.scatterData?.feature_b);
+    return this.sameFeatureAcrossDatasets ? this.datasetLabelB! : this.displayName(this.featureB, this.scatterData?.feature_b);
+  }
+
+  /** Dataset names (alias), used as axis labels when both axes are the same feature (e.g. one pathway in two datasets). */
+  @Input() datasetLabelA: string | undefined;
+  @Input() datasetLabelB: string | undefined;
+
+  /** Same feature on both axes, from two differently named datasets: the feature name would read twice, so the axes
+   * (legend, badges, scatter titles) carry the dataset names instead. */
+  private get sameFeatureAcrossDatasets(): boolean {
+    if (!this.datasetLabelA || !this.datasetLabelB || this.datasetLabelA === this.datasetLabelB) return false;
+    const a = this.displayName(this.featureA, this.scatterData?.feature_a);
+    const b = this.displayName(this.featureB, this.scatterData?.feature_b);
+    return !!a && a === b;
   }
 
   private displayName(ref: SpatialFeatureRef | null, fromBackend: any): string {
@@ -158,6 +187,14 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
       next: (res) => {
         this.isLoading = false;
         this.scatterData = res;
+        // Pair changed while shown on the main map: keep the main map in step with the drawer.
+        if (this.isOnMainMap && this.featureA && this.featureB) {
+          this.showOnMainMapRequested.emit({
+            featA: { id: this.featureA.id, name: this.nameA },
+            featB: { id: this.featureB.id, name: this.nameB },
+            enabled: true, res
+          });
+        }
         if (!this.isCollapsed) {
           setTimeout(() => this.renderScatterplot(), 50);
         }
@@ -221,9 +258,9 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
         customdata: cellIds,
         hoverinfo: 'text',
         marker: {
-          size: 5,
+          size: 4,
           color: pointColors,
-          opacity: 0.75
+          opacity: 0.45
         },
         name: 'Cells'
       }

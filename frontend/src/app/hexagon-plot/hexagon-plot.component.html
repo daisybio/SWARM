@@ -53,6 +53,23 @@
             </mat-button-toggle>
           </mat-button-toggle-group>
 
+          <button *ngIf="hasCellMap" mat-icon-button type="button" class="hx-info-btn" id="cell-map-info-button"
+            aria-label="About the cell map: sampling and circle sizes" [matTooltip]="cellMapInfo()" matTooltipPosition="below">
+            <mat-icon>info_outline</mat-icon>
+          </button>
+
+          <!-- Bivariate map colour scale (only while the bivariate overlay is active) -->
+          <mat-button-toggle-group *ngIf="selectedView === 'bivariate_overlay'" class="spot-shape-toggle" id="bivariate-scale-toggle"
+            aria-label="Bivariate colour scale" [value]="bivariateScale" hideSingleSelectionIndicator
+            (change)="setBivariateScale($event.value)">
+            <mat-button-toggle value="linear" matTooltip="Min-max scaling of each feature">Scale: linear</mat-button-toggle>
+            <mat-button-toggle value="rank" matTooltip="Per-spot percentile of each feature">Scale: rank</mat-button-toggle>
+          </mat-button-toggle-group>
+          <button *ngIf="selectedView === 'bivariate_overlay'" mat-icon-button type="button" class="hx-info-btn" id="bivariate-scale-info"
+            aria-label="About linear and rank colour scales" [matTooltip]="bivariateScaleInfo" matTooltipPosition="below">
+            <mat-icon>info_outline</mat-icon>
+          </button>
+
           <button *ngIf="compareMode" class="basic-button" id="live-corr-button" (click)="toggleLiveDrawer()"
             [class.active]="isLiveDrawerOpen" matTooltip="Toggle Live Correlation Side Drawer">
             <mat-icon style="color: black;">insights</mat-icon>
@@ -61,7 +78,7 @@
 
           <!-- Extent handling for the two maps: off = each fits its own section (default),
                on = same microns per pixel on both, each centered on its own section. -->
-          <button *ngIf="compareMode" class="basic-button" id="same-scale-button" type="button"
+          <button *ngIf="sameScaleUseful" class="basic-button" id="same-scale-button" type="button"
             (click)="toggleCompareSameScale()" [class.active]="compareSameScale"
             [attr.aria-pressed]="compareSameScale"
             [matTooltip]="compareSameScale
@@ -96,7 +113,8 @@
                     {{ prop | translate | async }}
                   </mat-option>
                 </mat-select>
-              </mat-form-field>
+              <mat-hint *ngIf="!categoricalProperties(false).length">No categorical column (e.g. Leiden clusters) available in this dataset</mat-hint>
+                </mat-form-field>
 
               <app-cluster-info-panel #mainClusterInfo [isCompare]="false" [isLeidenView]="selectedView === 'leiden'"
                 [clusterId]="selectedCluster" [availableClusterIds]="activeClusterValues(false)"
@@ -115,7 +133,7 @@
             </mat-tab>
 
             <mat-tab label="Further Attributes" [disabled]="!hasFurtherAttributes(false)">
-              <app-further-attributes-panel [features]="features" [selectedAttribute]="selectedView" [isCompare]="false"
+              <app-further-attributes-panel [features]="features" [columnTypes]="meta?.['column_types']" [selectedAttribute]="selectedView" [isCompare]="false"
                 (attributeSelected)="onFurtherAttributeSelected($event, false)"></app-further-attributes-panel>
             </mat-tab>
 
@@ -123,11 +141,8 @@
         </mat-tab>
 
         <mat-tab label="Gene &amp; Pathway Activity">
-          <div *ngIf="isCategoryDataMissing('Gene &amp; Pathway Activity', false)" class="modality-missing-info">
-            <mat-icon>info_outline</mat-icon>
-            <span>This dataset doesn't include gene expression, pathway activity, or DGEA results.</span>
-          </div>
-          <mat-tab-group #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+          <div *ngIf="isCategoryDataMissing('Gene &amp; Pathway Activity', false)" class="no-data">This dataset doesn't include gene expression, pathway activity, or DGEA results.</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('Gene &amp; Pathway Activity', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
             <mat-tab label="Gene Expression" [disabled]="!propertyAvailable('gene_expression')">
               <div *ngIf="selectedView === 'gene_expression'">
@@ -208,11 +223,8 @@
         </mat-tab>
 
         <mat-tab label="RNA Regulatory Scores">
-          <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', false)" class="modality-missing-info">
-            <mat-icon>info_outline</mat-icon>
-            <span>This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</span>
-          </div>
-          <mat-tab-group #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+          <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', false)" class="no-data">This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('RNA Regulatory Scores', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
             <mat-tab label="Regulatory Scores" [disabled]="!propertyAvailable('regulatory_scores')">
               <app-regulatory-scores-panel *ngIf="selectedView === 'regulatory_scores'" [isCompare]="false"
@@ -261,11 +273,8 @@
         </mat-tab>
 
         <mat-tab label="ATAC / Multiome">
-          <div *ngIf="isCategoryDataMissing('ATAC / Multiome', false)" class="modality-missing-info">
-            <mat-icon>info_outline</mat-icon>
-            <span>This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</span>
-          </div>
-          <mat-tab-group #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+          <div *ngIf="isCategoryDataMissing('ATAC / Multiome', false)" class="no-data">This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('ATAC / Multiome', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
             <mat-tab label="ChromVar spatial correlation : Moran's I / Geary's C"
               [disabled]="!propertyAvailable('chromvar_total_sum')">
@@ -277,7 +286,8 @@
 
             <mat-tab label="Differential Motif Activity" [disabled]="!this.meta['diff_motif_activity_top_motifs']">
               <app-differential-motif-activity-panel
-                [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"></app-differential-motif-activity-panel>
+                [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"
+                (groupingSelected)="onDmaGroupingSelected($event, false)"></app-differential-motif-activity-panel>
             </mat-tab>
 
             <mat-tab label="Footprints" [disabled]="footprintPlotUrls.length === 0 && availableMotifs.length === 0">
@@ -325,11 +335,8 @@
         </mat-tab>
 
         <mat-tab label="LIANA+">
-          <div *ngIf="isCategoryDataMissing('LIANA+', false)" class="modality-missing-info">
-            <mat-icon>info_outline</mat-icon>
-            <span>This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</span>
-          </div>
-          <mat-tab-group #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+          <div *ngIf="isCategoryDataMissing('LIANA+', false)" class="no-data">This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('LIANA+', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
             <mat-tab label="Ligand-Receptor Relationships" [disabled]="!propertyAvailable('ligand_receptor_relationships')">
               <div *ngIf="selectedView === 'ligand_receptor_relationships'">
@@ -413,6 +420,7 @@
                       {{ prop | translate | async }}
                     </mat-option>
                   </mat-select>
+                <mat-hint *ngIf="!categoricalProperties(true).length">No categorical column (e.g. Leiden clusters) available in this dataset</mat-hint>
                 </mat-form-field>
 
                 <app-cluster-info-panel #compareClusterInfo [isCompare]="true"
@@ -433,7 +441,7 @@
               </mat-tab>
 
               <mat-tab label="Further Attributes" [disabled]="!hasFurtherAttributes(true)">
-                <app-further-attributes-panel [features]="compareFeatures" [selectedAttribute]="selectedCompareView"
+                <app-further-attributes-panel [features]="compareFeatures" [columnTypes]="metaCompare?.['column_types']" [selectedAttribute]="selectedCompareView"
                   [isCompare]="true" (attributeSelected)="onFurtherAttributeSelected($event, true)"></app-further-attributes-panel>
               </mat-tab>
 
@@ -441,11 +449,8 @@
           </mat-tab>
 
           <mat-tab label="Gene &amp; Pathway Activity">
-            <div *ngIf="isCategoryDataMissing('Gene &amp; Pathway Activity', true)" class="modality-missing-info">
-              <mat-icon>info_outline</mat-icon>
-              <span>This dataset doesn't include gene expression, pathway activity, or DGEA results.</span>
-            </div>
-            <mat-tab-group #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+            <div *ngIf="isCategoryDataMissing('Gene &amp; Pathway Activity', true)" class="no-data">This dataset doesn't include gene expression, pathway activity, or DGEA results.</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('Gene &amp; Pathway Activity', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
               <mat-tab label="Gene Expression" [disabled]="!propertyAvailable('gene_expression', true)">
                 <div *ngIf="selectedCompareView === 'gene_expression'">
@@ -519,11 +524,8 @@
           </mat-tab>
 
           <mat-tab label="RNA Regulatory Scores">
-            <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', true)" class="modality-missing-info">
-              <mat-icon>info_outline</mat-icon>
-              <span>This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</span>
-            </div>
-            <mat-tab-group #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+            <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', true)" class="no-data">This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('RNA Regulatory Scores', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
               <mat-tab label="Regulatory Scores" [disabled]="!propertyAvailable('regulatory_scores', true)">
                 <app-regulatory-scores-panel *ngIf="selectedCompareView === 'regulatory_scores'" [isCompare]="true"
@@ -573,11 +575,8 @@
           </mat-tab>
 
           <mat-tab label="ATAC / Multiome">
-            <div *ngIf="isCategoryDataMissing('ATAC / Multiome', true)" class="modality-missing-info">
-              <mat-icon>info_outline</mat-icon>
-              <span>This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</span>
-            </div>
-            <mat-tab-group #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+            <div *ngIf="isCategoryDataMissing('ATAC / Multiome', true)" class="no-data">This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('ATAC / Multiome', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
               <mat-tab label="ChromVar spatial correlation : Moran's I / Geary's C"
                 [disabled]="!propertyAvailable('chromvar_total_sum', true)">
@@ -589,7 +588,8 @@
 
               <mat-tab label="Differential Motif Activity" [disabled]="!this.metaCompare['diff_motif_activity_top_motifs']">
                 <app-differential-motif-activity-panel
-                  [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"></app-differential-motif-activity-panel>
+                  [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"
+                  (groupingSelected)="onDmaGroupingSelected($event, true)"></app-differential-motif-activity-panel>
               </mat-tab>
 
               <mat-tab label="Footprints"
@@ -640,11 +640,8 @@
           </mat-tab>
 
           <mat-tab label="LIANA+">
-            <div *ngIf="isCategoryDataMissing('LIANA+', true)" class="modality-missing-info">
-              <mat-icon>info_outline</mat-icon>
-              <span>This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</span>
-            </div>
-            <mat-tab-group #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+            <div *ngIf="isCategoryDataMissing('LIANA+', true)" class="no-data">This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('LIANA+', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
               <mat-tab label="Ligand-Receptor Relationships"
                 [disabled]="!propertyAvailable('ligand_receptor_relationships', true)">
@@ -697,11 +694,15 @@
   <app-live-correlation-drawer
     [datasetId]="selectedDataset?.id"
     [datasetIdCompare]="selectedDatasetCompare?.id"
+    [datasetLabelA]="selectedDataset?.alias || selectedDataset?.id"
+    [datasetLabelB]="selectedDatasetCompare?.alias || selectedDatasetCompare?.id"
     [featureA]="getActiveFeatureId(false)"
     [featureB]="getActiveFeatureId(true)"
     [features]="features"
     [isVisible]="compareMode && isLiveDrawerOpen"
     (cellSelected)="onSpatialCellSelected($event, false)"
+    [isOnMainMap]="selectedView === 'bivariate_overlay' && bivariateFromDrawer"
+    (showOnMainMapRequested)="onShowOnMainMap($event)"
     (drawerClosed)="toggleLiveDrawer()">
   </app-live-correlation-drawer>
   </div>

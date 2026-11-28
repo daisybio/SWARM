@@ -79,10 +79,8 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   @Input() isCompare = false;
   @Input() datasetId?: string;
   /** Whether the app's global split-view compare mode is currently on (not to be confused with
-   * `isCompare`, which just says whether THIS panel instance is the compare-side one). Compare mode
-   * already shows two real maps side by side, each with its own property, so bivariately recoloring
-   * either one would throw that comparison away -- the "2D Bivariate Map Color" button is therefore
-   * only offered outside compare mode, where it recolors the single real map. */
+   * `isCompare`, which just says whether THIS panel instance is the compare-side one). The "Show on
+   * main map" button works in both modes; in compare mode only the main map is recolored. */
   @Input() compareModeActive = false;
 
   @Output() syncCompareRequested = new EventEmitter<{ featA: SpatialFeature; featB: SpatialFeature }>();
@@ -471,7 +469,7 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
         this.isLoadingScatter = false;
         setTimeout(() => this.renderScatterplot(), 50);
         // A new pair while bivariate coloring is on: recolor the map for the new pair.
-        if (this.isBivariateActive && !this.compareModeActive && this.selectedFeatureA && this.selectedFeatureB) {
+        if (this.isBivariateActive && this.selectedFeatureA && this.selectedFeatureB) {
           this.applyBivariateColorRequested.emit({
             featA: this.selectedFeatureA, featB: this.selectedFeatureB, enabled: true,
           });
@@ -527,9 +525,9 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
         hoverinfo: 'text',
         customdata: cellIds as any,
         marker: {
-          size: 6,
+          size: 4,
           color: markerColors,
-          opacity: 0.65
+          opacity: 0.45
         },
         name: 'Cells'
       }
@@ -597,8 +595,8 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     }
   }
 
-  /** Outside compare mode only (see compareModeActive doc) -- recolors the real map directly via
-   * the parent's onApplyBivariateColor. */
+  /** Recolors the real main map directly via the parent's onApplyBivariateColor (also in compare
+   * mode: only the main map changes, the compare map stays as it is). */
   toggleBivariateMap(): void {
     if (this.selectedFeatureA && this.selectedFeatureB) {
       this.applyBivariateColorRequested.emit({

@@ -193,12 +193,11 @@
                 <span>Compare on Spatial Map</span>
               </button>
 
-              <!-- Only outside compare mode: recolors the real map directly (see compareModeActive
-                   doc); in compare mode both maps already show one property each. -->
-              <button *ngIf="!compareModeActive" type="button" (click)="toggleBivariateMap()"
+              <!-- Recolors the MAIN map with the bivariate blend (also in compare mode, where the compare map stays untouched). -->
+              <button type="button" (click)="toggleBivariateMap()"
                 class="action-btn-secondary" [class.active]="isBivariateActive">
                 <mat-icon>{{ isBivariateActive ? 'palette' : 'palette_outlined' }}</mat-icon>
-                <span>{{ isBivariateActive ? 'Hide 2D Bivariate Map' : '2D Bivariate Map Color' }}</span>
+                <span>{{ isBivariateActive ? 'Show original on main map' : 'Show on main map' }}</span>
               </button>
             </div>
           </div>

@@ -75,6 +75,11 @@
         <div class="bivariate-map-box">
           <div class="bivariate-title">Bivariate Spatial Map</div>
           <div #bivariateMapContainer class="bivariate-map-canvas"></div>
+          <button type="button" mat-stroked-button class="show-on-main-btn" (click)="toggleShowOnMainMap()"
+                  matTooltip="Colour the main map with this bivariate blend (same as '2D Bivariate Map Color' in the Spatial Correlation tab). The compare map stays as it is.">
+            <mat-icon>{{ isOnMainMap ? 'layers_clear' : 'map' }}</mat-icon>
+            {{ isOnMainMap ? 'Show original on main map' : 'Show on main map' }}
+          </button>
 
           <!-- The canvas IS the legend: same bivariateColor(u, v) blend, pixel for pixel, so it
                can't drift out of sync with the map. Axis names sit beside it as a key (wrapping,

@@ -1,6 +1,12 @@
 <div class="map-container-wrapper" [id]="isCompare ? 'compare-map-container' : 'main-map-container'">
   <div #hexbinContainer [id]="isCompare ? 'hexbin-compare' : 'hexbin'"></div>
 
+  <!-- Imaging-based data (Xenium / MERFISH): how to open the zoom window, and what the sampling means. -->
+  <div *ngIf="isImagingMap" class="imaging-map-hint" [attr.id]="isCompare ? 'imaging-hint-compare' : 'imaging-hint'"
+    [matTooltip]="imagingMapHint" matTooltipPosition="below">
+    <mat-icon>zoom_in</mat-icon><span>Double click for zoom window</span>
+  </div>
+
   <!-- HTML Draggable, Resizable & Collapsible Legend Overlay -->
   <div *ngIf="legendInfo" #legendOverlay class="map-legend-overlay" [class.compare-legend]="isCompare"
     [class.collapsed]="isLegendCollapsed" [class.user-resized]="isLegendUserResized"
@@ -37,17 +43,21 @@
         </div>
       </div>
 
-      <!-- Bivariate 2D Scale -- same pixel-accurate canvas blend and plain axis-label layout as
-           the Live Correlation drawer's own bivariate legend (see renderBivariateLegendCanvas),
-           so the same underlying blend doesn't look like three different legends across the app. -->
-      <div *ngIf="legendInfo.type === 'bivariate'" class="legend-bivariate-container">
-        <span class="axis-label-y" [title]="legendInfo.bivariateInfo?.labelB || 'Feature B'">
-          {{ legendInfo.bivariateInfo?.labelB || 'Feature B' }}
-        </span>
+      <!-- Bivariate 2D Scale -- identical design to the Live Correlation drawer's bivariate legend:
+           pixel-accurate blend canvas on the left, X/Y axis key + hint on the right. -->
+      <div *ngIf="legendInfo.type === 'bivariate'" class="bivariate-legend">
         <canvas #bivariateLegendCanvas class="bivariate-legend-canvas"></canvas>
-        <span class="axis-label-x" [title]="legendInfo.bivariateInfo?.labelA || 'Feature A'">
-          {{ legendInfo.bivariateInfo?.labelA || 'Feature A' }}
-        </span>
+        <div class="bivariate-legend-keys">
+          <div class="legend-key" [title]="legendInfo.bivariateInfo?.labelA || 'Feature A'">
+            <span class="key-axis"><span class="key-dot key-dot-x"></span>X&nbsp;&rarr;</span>
+            <span class="key-name">{{ legendInfo.bivariateInfo?.labelA || 'Feature A' }}</span>
+          </div>
+          <div class="legend-key" [title]="legendInfo.bivariateInfo?.labelB || 'Feature B'">
+            <span class="key-axis"><span class="key-dot key-dot-y"></span>Y&nbsp;&uarr;</span>
+            <span class="key-name">{{ legendInfo.bivariateInfo?.labelB || 'Feature B' }}</span>
+          </div>
+          <div class="legend-hint">white = both high &middot; green = both low</div>
+        </div>
       </div>
     </div>
   </div>

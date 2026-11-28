@@ -167,6 +167,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   public toggleLiveDrawer(): void {
     const opening = !this.isLiveDrawerOpen;
     this.isLiveDrawerOpen = opening;
+    if (!opening && this.bivariateFromDrawer && this.selectedView === 'bivariate_overlay') this.restoreMainFromBivariate();
+    this.bivariateFromDrawer = false;
     if (opening) {
       // getActiveFeatureId() prefers lastActiveFeatureMain/Compare over deriving from the
       // current selectedView/selectedCompareView -- a pin from an earlier "Compare on Spatial
@@ -1057,6 +1059,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
+  /** "Group by" of the Differential Motif Activity tab: colours the map by that grouping (same as the
+   * "Color hexagons by" selector) and stays on the tab. Groupings without a spot column are ignored. */
+  public onDmaGroupingSelected(col: string, compare: boolean = false): void {
+    const prop = col === 'annotation_coarse' && !this.propertyAvailable(col, compare) ? this.cellTypeView(compare) : col;
+    if (!prop || !this.propertyAvailable(prop, compare)) return;
+    this.withoutTabJump(() => this.onFurtherAttributeSelected(prop, compare));
+  }
+
   /** After switching the active clustering property, re-derives which cluster is selected: the
    * currently selected cell's value under the new property (keeps map/tab in sync with the
    * selection the user already made), or the same default-cluster logic used on initial load if
@@ -1449,6 +1459,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
   public onCompareMode(): void {
     this.compareMode = !this.compareMode;
+    if (this.bivariateFromDrawer && this.selectedView === 'bivariate_overlay') this.restoreMainFromBivariate();
+    this.bivariateFromDrawer = false;
 
     if (this.compareMode) {
       // Reset here (not just the class-field default) so a drawer left open from a previous
@@ -1877,7 +1889,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
             }
             // set base
             if (this.isXenium) {
-              const target = 10000;
+              const target = 5000;
               const step = Math.ceil(this.fullFeatures.length / target);
               this.features = this.fullFeatures.filter((_, i) => i % step === 0);
 
@@ -2229,7 +2241,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       leidenCentralityProps: this.leidenCentralityProps,
       sharedScaleFeatures: this.compareMode && this.compareSameScale && otherFull.length ? otherFull : null,
       spotShape: this.spotShape,
+      coordScale: this.coordScaleOf(compare),
     };
+  }
+
+  /** Data units per micron of the geojson coordinates: meta.coordinate_scale, else the pipeline's 0.5 (all files built before it was recorded). */
+  private coordScaleOf(compare: boolean): number {
+    const v = Number((compare ? this.metaCompare : this.meta)?.['coordinate_scale']);
+    return Number.isFinite(v) && v > 0 ? v : 0.5;
   }
 
   /**
@@ -2258,6 +2277,28 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.rerenderMapGeometry(true);
   }
 
+  /**
+   * The "Same scale" button only does something when the two maps differ in size: it draws both at the
+   * same microns per pixel, so for two sections of the same extent (or the same dataset on both sides)
+   * nothing would change. Same units on both sides are required (shared projection works in data units).
+   * Stays visible while it is switched on so it can be switched off.
+   */
+  public get sameScaleUseful(): boolean {
+    if (!this.compareMode) return false;
+    if (this.compareSameScale) return true;
+    const a = this.fullFeatures;
+    const b = this.fullCompareFeatures;
+    if (!a?.length || !b?.length || a === b) return false;
+    if (this.coordScaleOf(false) !== this.coordScaleOf(true)) return false;
+    const ext = (f: CellFeature[]): number => {
+      const bb = HexagonViewComponent.planarBounds(f);
+      return Math.max(bb[1][0] - bb[0][0], bb[1][1] - bb[0][1]);
+    };
+    const ea = ext(a);
+    const eb = ext(b);
+    return ea > 0 && eb > 0 && Math.abs(ea / eb - 1) > 0.03;
+  }
+
   /** "Same scale" toggle in compare mode (see compareSameScale). */
   public toggleCompareSameScale(): void {
     this.compareSameScale = !this.compareSameScale;
@@ -2265,10 +2306,32 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.rerenderMapGeometry(true);
   }
 
-  /** At most ~10k cells are drawn for Xenium-type / very large datasets (every n-th cell). */
+  /** True when a drawn map is a single-cell (Xenium / MERFISH type) dataset: shows the map info button. */
+  public get hasCellMap(): boolean {
+    return this.isXenium || (this.compareMode && this.isXeniumCompare);
+  }
+
+  /** Tooltip of the map info button: what is drawn, why only some cells, and how circle sizes are chosen. */
+  public cellMapInfo(): string {
+    const total = this.fullFeatures.length;
+    const drawn = this.features.length;
+    const counts = total ? ` Here: ${drawn.toLocaleString()} of ${total.toLocaleString()} cells.` : '';
+    return (
+      'Each circle is one cell at its centroid (not individual transcripts). ' +
+      'To keep the map fast, at most ~5,000 cells are drawn at a time: a random sample of the cells in view. Zoomed out you see a thin sample, zooming in adds cells until all cells in view are drawn.' + counts +
+      ' The magnifier (double-click the map) draws all cells inside its window. ' +
+      'Tables, correlations, cluster counts and statistics always use all cells. ' +
+      'Circle size: the area of each circle equals the cell area from the Xenium/MERFISH cell segmentation ' +
+      '(radius = sqrt(area / pi)), so it approximates, but is not, the segmented cell outline. ' +
+      'Where cells touch, circles can still overlap a little, since a circle is wider than most cell shapes. ' +
+      'Cells without an area get the median size.'
+    );
+  }
+
+  /** At most ~5k cells are drawn for Xenium-type / very large datasets (every n-th cell). */
   private downsampleForDisplay(features: CellFeature[], isXeniumType: boolean): CellFeature[] {
     if (!isXeniumType && features.length <= 50000) return features;
-    const step = Math.ceil(features.length / 10000);
+    const step = Math.ceil(features.length / 5000);
     return step > 1 ? features.filter((_, i) => i % step === 0) : features;
   }
 
@@ -2635,6 +2698,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     // If completely empty (e.g., initial state), default to continuous
     if (validRaw.length === 0) return true;
 
+    // The data type stored with the data (meta.column_types, from the AnnData dtype) wins over any guess from the values.
+    const declared = ((compare ? this.metaCompare : this.meta)?.['column_types'] as Record<string, string> | undefined)?.[property];
+    if (declared === 'categorical') return false;
+    if (declared === 'numeric') return true;
+
     const numericValues = validRaw.map((v) => this.toNumber(v));
     const allNumbers = numericValues.every((n) => Number.isFinite(n));
     const allIntegers = allNumbers && numericValues.every((n) => Number.isInteger(n));
@@ -2668,8 +2736,12 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (cached && cached.props === props && cached.features === features && cached.version === this.featureDataVersion) {
       return cached.result;
     }
+    const colTypes = ((compare ? this.metaCompare : this.meta)?.['column_types'] as Record<string, string> | undefined) ?? null;
     const result = props.filter(
       (p) =>
+        // meta.column_types (when present) is authoritative: a column declared numeric (probe counts, z_level, ...) is
+        // never offered, whatever its values look like. 'leiden' is always kept; without column_types: old behaviour.
+        (p === 'leiden' || !colTypes || colTypes[p] !== 'numeric') &&
         !this.isContinuousScale(p, undefined, compare) &&
         !isSpatialOrIdentifierKey(p) &&
         !isUninformativeAttribute(p, features),
@@ -4676,16 +4748,19 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           }
 
           // The generic correlation-feature view only becomes selectable once something is painted on it.
-          if (propertyToUpdate === 'spatial_feature') {
-            (compare ? this.propertyAvailabilityCompare : this.propertyAvailability)[propertyToUpdate] = true;
+          const syncView = compare ? this.spatialSyncViews.compare : this.spatialSyncViews.main;
+          if (propertyToUpdate === 'spatial_feature' || (syncView === propertyToUpdate && (compare ? this.spatialSyncPins.compare : this.spatialSyncPins.main))) {
+            if (propertyToUpdate === 'spatial_feature') {
+              (compare ? this.propertyAvailabilityCompare : this.propertyAvailability)[propertyToUpdate] = true;
+            }
             // The tab jump that comes with a Spatial Correlation sync can reset this side to Leiden
             // (onTabChange does that for any non-categorical view) and clear the drawer pin before this
             // data arrives: select the view again now that its values are there, and restore the pin.
-            if ((compare ? this.selectedCompareView : this.selectedView) !== 'spatial_feature') {
+            if ((compare ? this.selectedCompareView : this.selectedView) !== propertyToUpdate) {
               if (compare) {
-                this.selectedCompareView = 'spatial_feature';
+                this.selectedCompareView = propertyToUpdate;
               } else {
-                this.selectedView = 'spatial_feature';
+                this.selectedView = propertyToUpdate;
               }
               this.onColorbyPropertyChange(compare, /* skipTabJump */ true, /* preserveFeaturePin */ true);
             }
@@ -5946,6 +6021,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   }
 
   /** The exact features the last Spatial Correlation sync pinned for the drawer, per side (see fetchAndUpdate). */
+  /** View each side was switched to by the last Spatial Correlation sync (chromvar / pathway / generic feature). */
+  private spatialSyncViews: { main?: string; compare?: string } = {};
   private spatialSyncPins: { main?: { id: string; name: string }; compare?: { id: string; name: string } } = {};
 
   /** Motif id -> TF / JASPAR family / class, from the ChromVAR table of the side's metadata (memoized: it is an
@@ -6125,6 +6202,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     // render cycle (which used to happen when this was pinned only after onColorbyPropertyChange
     // ran, further down).
     this.spatialSyncPins = {};
+    this.spatialSyncViews = {};
+    for (const l of itemLoads) this.spatialSyncViews[l.compare ? 'compare' : 'main'] = l.view;
     if (event.featA) {
       const target = isCompare ? 'lastActiveFeatureCompare' : 'lastActiveFeatureMain';
       this[target] = { id: event.featA.id, name: event.featA.name };
@@ -6165,19 +6244,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     }, 50);
   }
 
-  /** Single (non-compare) mode only: recolors the real hexagon map itself with the 2D bivariate
-   * blend. The Live Correlation drawer has its own bivariate mini-map. In compare mode the two real
-   * maps already show one property each, so recoloring either would throw that comparison away;
-   * spatial-correlation-panel only emits this event when !compareModeActive, the guard below is a
-   * safety net. */
+  /** Recolors the real MAIN hexagon map with the 2D bivariate blend. Also works in compare mode
+   * (then only the main map changes, the compare map keeps its own property; cleaned up when the
+   * drawer closes or compare mode ends). The Live Correlation drawer has its own mini-map. */
   public onApplyBivariateColor(event: { featA: any; featB: any; enabled?: boolean }): void {
-    if (this.compareMode) return;
-
+    // Compare mode too: same behaviour as the drawer's 'Show on main map' (main map only, compare map
+    // untouched, restored when compare mode / the drawer closes).
     if (event.enabled === false) {
-      this.mainView?.setBivariateFill(null);
-      this.selectedView = this.preBivariateSelectedView ?? 'cell_type';
-      this.preBivariateSelectedView = null;
-      this.onColorbyPropertyChange(false, true);
+      this.restoreMainFromBivariate();
       return;
     }
 
@@ -6191,25 +6265,123 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       this.preBivariateSelectedView = this.selectedView;
     }
 
+    this.bivariateFromDrawer = this.compareMode;
+    if (this.compareMode) this.lastActiveFeatureMain = { id: event.featA.id, name: event.featA.name };
     const url = `/api/datasets/${encodeURIComponent(dataset.id)}/spatial_correlation_pair?feature_id_a=${encodeURIComponent(event.featA.id)}&feature_id_b=${encodeURIComponent(event.featB.id)}`;
 
     this.http.get<any>(url, { withCredentials: true }).subscribe({
       next: (res) => {
-        const pointsMap = new Map<string, { x: number; y: number }>();
+        this.bivariateEvent = event;
+        this.bivariateRes = res;
+        this.bivariateRanks = null;
+        this.paintBivariate();
+      },
+      error: (err) => console.error('Failed to fetch bivariate colors:', err)
+    });
+  }
+
+  /** Leaves the bivariate overlay on the main map and restores the colour-by it replaced. */
+  private restoreMainFromBivariate(): void {
+    this.bivariateFromDrawer = false;
+    this.mainView?.setBivariateFill(null);
+    this.selectedView = this.preBivariateSelectedView ?? 'cell_type';
+    this.preBivariateSelectedView = null;
+    this.onColorbyPropertyChange(false, true);
+  }
+
+  /** True while the main-map bivariate overlay was started from the Live Correlation drawer
+   * ("Show on main map", works in compare mode); cleaned up when the drawer closes or compare ends. */
+  public bivariateFromDrawer = false;
+
+  /** Live Correlation drawer "Show on main map": same overlay as the Spatial Correlation tab's
+   * "2D Bivariate Map Color", but allowed in compare mode (the drawer only exists there). Only the
+   * MAIN map is recoloured, the compare map is left alone. The pair may be cross-dataset, so the
+   * drawer hands over its already-loaded spatial_correlation_pair response instead of refetching. */
+  public onShowOnMainMap(event: { featA: any; featB: any; enabled: boolean; res?: any }): void {
+    if (!event.enabled) {
+      if (this.selectedView === 'bivariate_overlay') this.restoreMainFromBivariate();
+      this.bivariateFromDrawer = false;
+      return;
+    }
+    if (!event.res?.bivariate_coords) return;
+    if (this.selectedView !== 'bivariate_overlay') {
+      this.preBivariateSelectedView = this.selectedView;
+    }
+    // Pin the main feature so the drawer keeps its pair while selectedView is the synthetic overlay.
+    this.lastActiveFeatureMain = { id: event.featA.id, name: event.featA.name };
+    this.bivariateFromDrawer = true;
+    this.bivariateEvent = { featA: event.featA, featB: event.featB };
+    this.bivariateRes = event.res;
+    this.bivariateRanks = null;
+    this.paintBivariate();
+    this.cdr.detectChanges();
+  }
+
+  /** Bivariate colour scale: 'linear' = min-max per feature (default), 'rank' = per-spot percentile. */
+  public bivariateScale: 'linear' | 'rank' = 'linear';
+  private bivariateEvent: { featA: any; featB: any } | null = null;
+  private bivariateRes: any = null;
+  /** Percentiles (0..1) of x and y, cached per fetched response (res.bivariate_coords arrays). */
+  private bivariateRanks: { x: Float64Array; y: Float64Array } | null = null;
+
+  public readonly bivariateScaleInfo =
+    'Linear: each feature is scaled min-max to 0..1, so a few extreme spots can compress everyone else into one colour. ' +
+    'Rank: each spot is coloured by its percentile (0..1) of that feature among all spots (ties share the average rank), ' +
+    'which makes the two features comparable regardless of their distribution. ' +
+    'Whether the two distributions actually match is what a QQ plot shows; the colouring does not test that.';
+
+  public setBivariateScale(scale: 'linear' | 'rank'): void {
+    if (scale === this.bivariateScale) return;
+    this.bivariateScale = scale;
+    if (this.selectedView === 'bivariate_overlay') this.paintBivariate();
+  }
+
+  /** Percentile of each value (average rank for ties) scaled to 0..1. */
+  private percentiles(vals: number[]): Float64Array {
+    const n = vals.length;
+    const idx = new Uint32Array(n);
+    for (let i = 0; i < n; i++) idx[i] = i;
+    idx.sort((i, j) => vals[i] - vals[j]);
+    const out = new Float64Array(n);
+    let i = 0;
+    while (i < n) {
+      let j = i;
+      while (j + 1 < n && vals[idx[j + 1]] === vals[idx[i]]) j++;
+      const r = n > 1 ? ((i + j) / 2) / (n - 1) : 0.5;
+      for (let k = i; k <= j; k++) out[idx[k]] = r;
+      i = j + 1;
+    }
+    return out;
+  }
+
+  private paintBivariate(): void {
+    const event = this.bivariateEvent;
+    const res = this.bivariateRes;
+    if (!event || !res) return;
+    {
+      {
+        const rank = this.bivariateScale === 'rank';
         const coords = res.bivariate_coords;
-        if (coords?.cell_ids) {
-          for (let i = 0; i < coords.cell_ids.length; i++) {
-            pointsMap.set(String(coords.cell_ids[i]), { x: coords.x[i], y: coords.y[i] });
-          }
-        }
         const allX: number[] = coords?.x || [];
         const allY: number[] = coords?.y || [];
         if (allX.length === 0 || allY.length === 0) return;
+        if (rank && !this.bivariateRanks) {
+          this.bivariateRanks = { x: this.percentiles(allX), y: this.percentiles(allY) };
+        }
+        const px = rank ? this.bivariateRanks!.x : null;
+        const py = rank ? this.bivariateRanks!.y : null;
+        const pointsMap = new Map<string, { x: number; y: number }>();
+        if (coords?.cell_ids) {
+          for (let i = 0; i < coords.cell_ids.length; i++) {
+            pointsMap.set(String(coords.cell_ids[i]),
+              rank ? { x: px![i], y: py![i] } : { x: allX[i], y: allY[i] });
+          }
+        }
 
         // d3.extent rather than Math.min(...all): spreading every cell as call arguments throws
-        // once the cell count exceeds the engine's argument limit.
-        const [minX, maxX] = d3.extent(allX) as [number, number];
-        const [minY, maxY] = d3.extent(allY) as [number, number];
+        // once the cell count exceeds the engine's argument limit. Ranks are already 0..1.
+        const [minX, maxX] = rank ? [0, 1] : d3.extent(allX) as [number, number];
+        const [minY, maxY] = rank ? [0, 1] : d3.extent(allY) as [number, number];
 
         this.mainView?.resetClusterExtension();
         this.mainView?.setCurrentView('bivariate_overlay', false);
@@ -6219,8 +6391,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           title: `Bivariate: ${event.featA.name} vs ${event.featB.name}`,
           type: 'bivariate',
           bivariateInfo: {
-            labelA: event.featA.name,
-            labelB: event.featB.name,
+            labelA: rank ? `${event.featA.name} (percentile)` : event.featA.name,
+            labelB: rank ? `${event.featB.name} (percentile)` : event.featB.name,
             colorA: '#0284c7',
             colorB: '#c026d3'
           }
@@ -6248,9 +6420,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           .style('stroke-width', '1px')
           .attr('fill', fillOf)
           .style('opacity', 0.85);
-      },
-      error: (err) => console.error('Failed to fetch bivariate colors:', err)
-    });
+      }
+    }
   }
 
   public onSpatialCellSelected(cellId: string, isCompare: boolean = false): void {
