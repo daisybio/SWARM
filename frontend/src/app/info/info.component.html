@@ -289,7 +289,15 @@
         with cell types as columns.</li>
     </ul>
 
-    <!-- <h3>ChromVAR score</h3> -->
+    <h3>ChromVAR score</h3>
+    <ul>
+      <li><strong>ChromVAR projection onto spots</strong>: per-cell ChromVAR deviations C (motifs x cells) are projected
+        onto spots with the Tangram mapping M (cells x spots) as a mass-normalised weighted mean:
+        <code>score[motif, spot] = sum_cells(M[cell, spot] * C[motif, cell]) / sum_cells(M[cell, spot])</code>.
+        Dividing by the spot's mapped mass keeps scores comparable between runs (rebalanced or constrained mappings give
+        spots different total mass); spots with zero mass get a score of 0. Since 2026-11-24 spot values are means, not
+        weighted sums, so ChromVAR spot values from older runs are not comparable with new ones.</li>
+    </ul>
 
     <h3>LIANA+ scores</h3>
     <ul>

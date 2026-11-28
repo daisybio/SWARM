@@ -38,6 +38,8 @@ export class FurtherAttributesPanelComponent implements OnChanges {
   @Input() features: CellFeature[] = [];
   @Input() selectedAttribute: string | null = null;
   @Input() isCompare: boolean = false;
+  /** meta.column_types of the geojson ({column: 'categorical' | 'numeric'}, from the AnnData dtype); wins over guessing from the values. */
+  @Input() columnTypes: Record<string, string> | null = null;
   @Output() attributeSelected = new EventEmitter<string>();
 
   attributes: AttributeStats[] = [];
@@ -87,7 +89,7 @@ export class FurtherAttributesPanelComponent implements OnChanges {
   ) {}
 
   ngOnChanges(changes: SimpleChanges): void {
-    if (changes['features']) {
+    if (changes['features'] || changes['columnTypes']) {
       this.computeAttributes();
     }
     if (changes['selectedAttribute'] || changes['features']) {
@@ -186,11 +188,16 @@ export class FurtherAttributesPanelComponent implements OnChanges {
       const uniqueCount = uniqueSet.size;
 
       // Determine if numeric
-      const isAllNumeric = values.every((v) => {
+      const valuesAllNumeric = values.every((v) => {
         if (typeof v === 'number') return Number.isFinite(v);
         if (typeof v === 'string') return v.trim() !== '' && !Number.isNaN(Number(v));
         return false;
       });
+      // The type stored with the data (meta.column_types, from the AnnData dtype) wins: a column declared
+      // categorical (e.g. louvain_niche with numeric-looking labels) is categorical; a declared numeric
+      // column still needs parseable values. Without a declared type: guess from the values.
+      const declaredType = this.columnTypes?.[key];
+      const isAllNumeric = declaredType === 'categorical' ? false : valuesAllNumeric;
 
       // Heuristic 1: Constant values (all cells share 1 identical value e.g. patient ID, treatment, assay) -> skip
       if (uniqueCount <= 1) {

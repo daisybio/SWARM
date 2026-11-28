@@ -2,6 +2,11 @@
   <div class="selected-gene-info">
     <strong>Current selection</strong><br>
     Score: {{ showMoranI ? "ChromVAR Moran's I" : "ChromVAR Geary's C" }}
+    <button mat-icon-button type="button" class="hx-info-btn" id="chromvar-mass-info-button"
+      aria-label="How ChromVAR spot scores are computed (mass-normalised)"
+      [matTooltip]="infoService.getScoreInfo('chromvar_motif_activity') || ''" matTooltipPosition="below">
+      <mat-icon>info_outline</mat-icon>
+    </button>
   </div>
   <div class="moran-geary-toggle"
     style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e0e0e0; display: flex; justify-content: center; align-items: center; gap: 8px;">
