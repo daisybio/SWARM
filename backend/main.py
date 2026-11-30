@@ -2841,6 +2841,33 @@ async def get_geneset_connections_sponge(
     return {"connections": connections, "slider_data": slider_data, "gene_set_name": gene_set_name}
 
 
+_PROGENY_CSV = Path(__file__).resolve().parent / "data" / "progeny_model_human.csv"
+_PROGENY_CACHE: Optional[pd.DataFrame] = None
+
+
+@app.get("/api/progeny_genes", dependencies=[Depends(cookie)])
+async def get_progeny_genes(pathway: str):
+    """
+    PROGENy footprint genes of one pathway (human model, top 100 per pathway; decoupler `op.progeny`).
+    Returns {"pathway", "genes": [{"gene", "weight", "p_value"}]}, sorted by |weight| descending.
+    """
+    global _PROGENY_CACHE
+    if _PROGENY_CACHE is None:
+        if not _PROGENY_CSV.is_file():
+            raise HTTPException(status_code=404, detail="PROGENy model file not installed")
+        _PROGENY_CACHE = pd.read_csv(_PROGENY_CSV)
+    df = _PROGENY_CACHE
+    sub = df[df["source"].str.lower() == pathway.strip().lower()]
+    if sub.empty:
+        raise HTTPException(status_code=404, detail=f"No PROGENy model for pathway '{pathway}'")
+    sub = sub.reindex(sub["weight"].abs().sort_values(ascending=False).index)
+    genes = [
+        {"gene": r.target, "weight": float(r.weight), "p_value": None if pd.isna(r.p_value) else float(r.p_value)}
+        for r in sub.itertuples()
+    ]
+    return {"pathway": str(sub["source"].iloc[0]), "genes": genes}
+
+
 @app.get("/api/autocorrelation/{dataset_id}/{name}", dependencies=[Depends(cookie)])
 async def get_autocorrelation(
     dataset_id: str,

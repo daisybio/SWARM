@@ -23,7 +23,7 @@ BASEDIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck disable=SC1091
 [ -f "$BASEDIR/.launch.local" ] && . "$BASEDIR/.launch.local"
 BACKEND_PORT=${SWARM_PORT:-3000}
-FRONTEND_PORT=${SWARM_FRONTEND_PORT:-4200}
+FRONTEND_PORT=${SWARM_FRONTEND_PORT:-4201}
 DATA_SRC=${SWARM_DEV_DATA_SRC:-}
 DATASETS=${SWARM_DEV_DATASETS:-"gbm_at10_4a_mapped gbm_at10_4a_dissociated"}
 

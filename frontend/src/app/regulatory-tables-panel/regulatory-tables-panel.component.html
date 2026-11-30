@@ -67,7 +67,7 @@
     </h4>
     <app-table [data]="primaryTableData" [actionColumns]="primaryActionColumns" [features]="features"
       [updateColumn]="updateColumn" [emptyMessage]="primaryEmptyMessage" [isCompare]="isCompare"
-      [datasetId]="datasetId" [indexColumnLabel]="primaryIndexLabel" (loadingChange)="tableLoadingChange.emit($event)"
+      [datasetId]="datasetId" [indexColumnLabel]="primaryIndexLabel" [progenyIndexClick]="kind === 'pathway_activity'" (loadingChange)="tableLoadingChange.emit($event)"
       (featuresUpdated)="featuresUpdated.emit()" (geneSelected)="onPrimarySelected($event)"></app-table>
   </ng-template>
 </div>

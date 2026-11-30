@@ -106,6 +106,8 @@ const TAB_CATEGORIES: { category: string; tabs: string[] }[] = [
 })
 export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('mainTabGroup', { static: false }) tabGroup?: MatTabGroup;
+  @ViewChild('dmaPanelMain') dmaPanelMain?: DifferentialMotifActivityPanelComponent;
+  @ViewChild('dmaPanelCompare') dmaPanelCompare?: DifferentialMotifActivityPanelComponent;
   @ViewChild('compareTabGroup', { static: false }) tabGroupCompare?: MatTabGroup;
   /** One inner mat-tab-group per outer category tab (see TAB_CATEGORIES) -- '#innerTabGroupMain'
    * is reused on all 6 of the main side's category tabs, so this QueryList's order matches
@@ -1067,6 +1069,41 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.withoutTabJump(() => this.onFurtherAttributeSelected(prop, compare));
   }
 
+  /** A Show button of the Differential Motif Activity table: the motif's ChromVAR score or the TF's gene expression goes on
+   * the map (staying on the tab); `kind: null` (button clicked again) goes back to colouring by the grouping. */
+  public onDmaShow(ev: { kind: 'motif' | 'tf' | null; value: string }, compare: boolean = false): void {
+    if (!ev.kind) {
+      this.applyDmaGroupingOnEnter(compare);
+      return;
+    }
+    const isMotif = ev.kind === 'motif';
+    const view = isMotif ? 'chromvar_total_sum' : 'gene_expression';
+    if (!this.propertyAvailable(view, compare)) return;
+    this.withoutTabJump(() => {
+      if (compare) this.selectedCompareView = view; else this.selectedView = view;
+      this.onColorbyPropertyChange(compare, /* skipTabJump */ true);
+      if (isMotif) {
+        this.fetchAndUpdate('chromvar_spot_scores', ev.value, compare, view);
+      } else {
+        this.onGeneExpressionSelected({ gene: ev.value, action: 'gene_expression' }, compare);
+        this.fetchAndUpdate('gene_expression', ev.value, compare);
+      }
+    });
+  }
+
+  /** The DMA panel's pre-selected default grouping (new data) colours the map, but only while the DMA tab is the active one. */
+  public onDmaDefaultGrouping(col: string, compare: boolean = false): void {
+    const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
+    if (label === 'Differential Motif Activity') this.onDmaGroupingSelected(col, compare);
+  }
+
+  /** On entering the DMA tab: apply the grouping shown in its 'Group by' select. The panel is created lazily on first
+   * activation (its own default emit then covers that case); on later visits it already exists. */
+  private applyDmaGroupingOnEnter(compare: boolean): void {
+    const panel = compare ? this.dmaPanelCompare : this.dmaPanelMain;
+    if (panel?.selectedGrouping) this.onDmaGroupingSelected(panel.selectedGrouping, compare);
+  }
+
   /** After switching the active clustering property, re-derives which cluster is selected: the
    * currently selected cell's value under the new property (keeps map/tab in sync with the
    * selection the user already made), or the same default-cluster logic used on initial load if
@@ -1232,6 +1269,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     }
     this.syncClusterHighlight(compare);
     const programmatic = this.isProgrammaticTabChange;
+
+    if (tabLabel === 'Differential Motif Activity') {
+      if (!programmatic) this.applyDmaGroupingOnEnter(compare);
+      return;
+    }
 
     if (tabLabel === 'Cluster Information') {
       // Reached by a jump of the code with a continuous colouring (e.g. a spatial-correlation feature
@@ -3299,7 +3341,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       .attr('height', height)
       .style('background-color', '#f8f9fa');
 
-    // Draw links (edges)
+    // Draw links (edges). Weights are GENIE3/GRNBoost importances with no fixed upper bound,
+    // so width and colour are scaled relative to the strongest edge in this subgraph
+    // (width 1..6 px) instead of using the raw weight.
+    const maxEdgeWeight = Math.max(1e-12, ...graph.edges.map((e: any) => Number(e.weight) || 0));
     const link = svg
       .append('g')
       .attr('stroke', '#999')
@@ -3309,11 +3354,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       .enter()
       .append('line')
       .attr('stroke-width', (d: any) =>
-        Math.max(1, Math.sqrt(d.weight) * 10),
+        1 + 5 * Math.sqrt(Math.max(0, d.weight) / maxEdgeWeight),
       )
       .attr('stroke', (d: any) => {
-        // Color edges based on weight
-        const intensity = Math.min(d.weight * 10, 1);
+        // Color edges based on weight relative to the strongest edge
+        const intensity = Math.min(Math.max(d.weight / maxEdgeWeight, 0), 1);
         return d3.interpolateReds(0.3 + intensity * 0.7);
       });
 
@@ -4997,7 +5042,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     const titleText = this.translationService.translateSync(viewVariablesToUpdate.view);
     let legendTitle = titleText && String(titleText).trim() ? titleText : this.label(viewVariablesToUpdate.view);
     // Name the table row the colours show (gene, TF, motif, pathway, pair, ...), e.g. "Gene Expression: GFAP".
-    const shownItem = (viewVariablesToUpdate.isMainView ? this.loadedItemByView : this.loadedItemByViewCompare)[viewVariablesToUpdate.view];
+    const shownItem = this.shownItemForView(viewVariablesToUpdate.view, !viewVariablesToUpdate.isMainView);
     if (shownItem && viewVariablesToUpdate.getLegendType() !== 'categorical') {
       legendTitle = `${legendTitle}: ${viewVariablesToUpdate.view === 'gene_expression' ? this.geneLabel(shownItem) : shownItem}`;
     }
@@ -6074,6 +6119,40 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     return gene ? this.geneSymbolService.label(gene) : '';
   }
 
+  /** Table row a score view shows when nothing was loaded yet: the backend paints the FIRST column of the
+   * obsm table (pathway_activity / tf_activity), which is the first entry of the table's meta list. */
+  private defaultItemForView(view: string, isCompare: boolean): string | null {
+    const m = isCompare ? this.metaCompare : this.meta;
+    const list = view === 'pathway_activity' ? m?.['pathway_names'] : view === 'tf_activity' ? m?.['tf_names'] : null;
+    return Array.isArray(list) && list.length ? String(list[0]) : null;
+  }
+
+  /** The table row (pathway, TF, motif, ...) one side's map currently shows for a view: last loaded, else the default. */
+  public shownItemForView(view: string | null | undefined, isCompare: boolean): string | null {
+    if (!view) return null;
+    const loaded = (isCompare ? this.loadedItemByViewCompare : this.loadedItemByView)[view];
+    return loaded || this.defaultItemForView(view, isCompare);
+  }
+
+  /** Bound to the regulatory tables panel's [shownItemMap] ("Selected index" readout); memoised for a stable reference. */
+  public getShownItemMap(isCompare: boolean): { [view: string]: string | null } {
+    const loaded = isCompare ? this.loadedItemByViewCompare : this.loadedItemByView;
+    const pathway = this.shownItemForView('pathway_activity', isCompare);
+    const tf = this.shownItemForView('tf_activity', isCompare);
+    return this.memo(`shownItems:${isCompare}`, [JSON.stringify(loaded), pathway, tf], () => ({
+      ...loaded, pathway_activity: pathway, tf_activity: tf,
+    }));
+  }
+
+  /** Gene shown on one map's Gene Expression view (selection, else last loaded, else dataset default). */
+  public shownGeneLabel(isCompare: boolean): string {
+    const m = isCompare ? this.metaCompare : this.meta;
+    const gene = (isCompare ? this.selectedGeneExpressionCompare : this.selectedGeneExpressionMain)
+      || (isCompare ? this.loadedItemByViewCompare : this.loadedItemByView)['gene_expression']
+      || (m?.['default_gene_expression_gene'] as string | undefined);
+    return this.geneLabel(gene);
+  }
+
   /** Bound to an @Input() of the correlation drawer: same id/name -> the same object (see memo()). */
   public getActiveFeatureId(isCompare: boolean): { id: string; name: string } {
     const feature = this.computeActiveFeatureId(isCompare);
@@ -6087,7 +6166,17 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     }
 
     const view = isCompare ? this.selectedCompareView : this.selectedView;
-    const gene = isCompare ? this.selectedGeneExpressionCompare : this.selectedGeneExpressionMain;
+    // The gene shown on the map: the explicit table selection, else the row that was last loaded
+    // into the map for this side (a tab opening loads a gene without emitting a selection), else the
+    // dataset's default gene. Without it the id degraded to `obs::gene_expression` -> backend error
+    // "Column 'gene_expression' does not exist in the cell metadata (obs)".
+    const sideMeta = isCompare ? this.metaCompare : this.meta;
+    const loadedItems = isCompare ? this.loadedItemByViewCompare : this.loadedItemByView;
+    const loadedCols = isCompare ? this.loadedColumnByViewCompare : this.loadedColumnByView;
+    const gene = (isCompare ? this.selectedGeneExpressionCompare : this.selectedGeneExpressionMain)
+      || loadedItems['gene_expression']
+      || (view === 'gene_expression' ? (sideMeta?.['default_gene_expression_gene'] as string | undefined) : null)
+      || null;
     const genie3Tf = isCompare ? this.selectedGeneSetGenie3Compare : this.selectedGeneSetGenie3;
     const spongeTf = isCompare ? this.selectedGeneSetSpongeCompare : this.selectedGeneSetSponge;
     const tf = genie3Tf || spongeTf;
@@ -6097,6 +6186,15 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     }
     if ((view === 'tf_activity' || view === 'aucell_genie3' || view === 'aucell_sponge' || view === 'regulatory_scores') && tf) {
       return { id: `tf_activity::${tf}`, name: `TF: ${tf}` };
+    }
+    // Pathway / ChromVAR / other obsm-backed views: name the exact table row on the map (a
+    // pathway, a motif, ...) instead of the view, which the backend resolves to a map default.
+    const shownItem = view && view !== 'gene_expression' ? this.shownItemForView(view, isCompare) : null;
+    const shownCol = view
+      ? (loadedCols[view] || (view === 'pathway_activity' ? 'pathway_activity_score_mlm' : view === 'tf_activity' ? 'tf_activity_score_ulm' : null))
+      : null;
+    if (view && shownItem && shownCol && shownCol !== 'gene_expression') {
+      return { id: `obsm::${shownCol}::${shownItem}`, name: String(shownItem) };
     }
     if (view && view !== 'leiden' && view !== 'cell_type') {
       return { id: `obs::${view}`, name: `View: ${view.replace(/_/g, ' ').toUpperCase()}` };

@@ -202,6 +202,10 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   @Input() meta: { [key: string]: any } = {};
   /** Raw `selectedItemByView`/`selectedItemByViewCompare` map, for the "current selection" readout. */
   @Input() selectedItemMap: { [view: string]: string | null } = {};
+  /** Row each map view actually shows (incl. the default row painted before any table click); fallback for the readout. */
+  @Input() shownItemMap: { [view: string]: string | null } = {};
+  /** Row last clicked in this panel's tables, per map view: the readout follows it even if the parent's maps lag. */
+  private clickedItem: { [view: string]: string } = {};
   @Input() features: CellFeature[] = [];
   @Input() datasetId?: string;
 
@@ -251,12 +255,17 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['datasetId']) {
+      this.clickedItem = {};
       this.autocorr = {};
     }
     if (changes['datasetId'] || changes['kind']) {
       this.fetchAutocorrelation();
     }
-    this.rebuildTables();
+    // Only when the table inputs change: a new `shownItemMap` after every row click must not rebuild the
+    // tables (the table would jump back to page 1 and drop its filters / sort).
+    if (changes['datasetId'] || changes['kind'] || changes['meta'] || changes['isCompare']) {
+      this.rebuildTables();
+    }
   }
 
   /** Fetch Moran's I / Geary's C for the score tables shown by this panel (missing ones are skipped). */
@@ -336,7 +345,7 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   }
 
   get primarySelectedItem(): string | null {
-    return this.unquoted(this.selectedItemMap[this.activeConfig.primary.view]);
+    return this.unquoted(this.selectedItemMap[this.activeConfig.primary.view] ?? this.clickedItem[this.activeConfig.primary.view] ?? this.shownItemMap[this.activeConfig.primary.view]);
   }
 
   get secondaryData(): TableData {
@@ -363,7 +372,7 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
 
   get secondarySelectedItem(): string | null {
     const secondary = this.activeConfig.secondary;
-    return secondary ? this.unquoted(this.selectedItemMap[secondary.view]) : null;
+    return secondary ? this.unquoted(this.selectedItemMap[secondary.view] ?? this.clickedItem[secondary.view] ?? this.shownItemMap[secondary.view]) : null;
   }
 
   /** Index values can arrive wrapped in quotes (e.g. "COL3A1^ITGA10_ITGB1"); show them bare. */
@@ -378,11 +387,13 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   }
 
   onPrimarySelected(event: { gene: string; action: string }): void {
+    this.clickedItem[this.activeConfig.primary.view] = String(event.gene);
     this.itemSelected.emit({ event, view: this.activeConfig.primary.view });
   }
 
   onSecondarySelected(event: { gene: string; action: string }): void {
     const secondary = this.activeConfig.secondary;
+    if (secondary) this.clickedItem[secondary.view] = String(event.gene);
     if (secondary) this.itemSelected.emit({ event, view: secondary.view });
   }
 }

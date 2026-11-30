@@ -60,7 +60,6 @@ export class FurtherAttributesPanelComponent implements OnChanges {
 
   // Known properties mapped to other dedicated tabs
   private readonly reservedTabKeys = new Set<string>([
-    'leiden',
     'leiden_centrality',
     'leiden_co_occurrence',
     'leiden_nhood_enrichment',

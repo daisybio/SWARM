@@ -280,8 +280,10 @@
   padding: 12px 16px;
   font-size: 0.82rem;
   color: #475569;
+}
 
-  .btn {
+.pagination .btn,
+.sum-toolbar .btn {
     padding: 5px 12px;
     border-radius: 6px;
     border: 1px solid #cbd5e1;
@@ -304,7 +306,6 @@
       background: var(--swarm-bg-soft);
       border-color: var(--swarm-border);
     }
-  }
 }
 
 @media (max-width: 1200px) {
@@ -341,3 +342,20 @@ th.action-col.on-map { color: var(--swarm-primary); }
 // score + Show button in one cell (mean over cells, then the button that draws it on the map)
 .merged-value { margin-right: 8px; white-space: nowrap; }
 .merged-show { padding: 1px 10px; font-size: 0.72rem; }
+
+.clickable-index { cursor: pointer; text-decoration: underline dotted; }
+
+// ChromVAR: bulk select / clear above the table (buttons share the .pagination .btn look)
+.sum-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  font-size: 0.82rem;
+  border-bottom: 1px solid var(--swarm-border);
+}
+.sum-count { color: var(--swarm-muted); font-size: 0.72rem; }
+
+// custom row action without a value (e.g. a motif without a known TF): looks disabled but keeps its hover text
+.btn-pill.inactive { opacity: 0.45; cursor: not-allowed; }

@@ -17,6 +17,23 @@
   border-radius: 12px;
 }
 
+.imaging-map-hint {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 10px;
+  cursor: help;
+  z-index: 5;
+
+  mat-icon { font-size: 16px; width: 16px; height: 16px; }
+}
+
 // ---------------------------------------------------------------------------
 // Loading overlay (spinner over the map while data loads)
 // ---------------------------------------------------------------------------
@@ -123,6 +140,9 @@
   // the native resize writes (see isLegendUserResized). Three classes here, versus two for the
   // media-query rule, so this wins at any viewport without !important.
   &.user-resized {
+    // Default stays capped at 320px; once the user drags the resize handle the cap lifts so the
+    // legend can grow up to the full map box (left offset 14px + 14px margin on the right).
+    max-width: calc(100% - 28px);
     .legend-categorical-container {
       max-height: none;
     }
@@ -302,33 +322,68 @@
     }
   }
 
-  // Bivariate 2D Scale -- matches live-correlation-drawer.component.scss's own
-  // .bivariate-legend-col exactly (plain stacked labels, no rotation/arrows, same canvas sizing)
-  // so the identical bivariateColor(u,v) blend reads as the same legend everywhere it appears.
-  .legend-bivariate-container {
+  // Bivariate 2D Scale -- same design as live-correlation-drawer's .bivariate-legend
+  // (blend canvas left, X/Y key + hint right).
+  .bivariate-legend {
     display: flex;
-    flex-direction: column;
-    align-items: center;
+    align-items: flex-start;
+    gap: 12px;
     padding: 6px 4px 2px 4px;
-    gap: 4px;
-
-    .axis-label-y, .axis-label-x {
-      font-size: 0.62rem;
-      color: var(--swarm-muted);
-      font-weight: 600;
-      text-align: center;
-      white-space: nowrap;
-      max-width: 110px;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
+    width: 270px; // overlay is auto-width; give the key column room to wrap names
+    max-width: 100%;
 
     .bivariate-legend-canvas {
-      width: 44px;
-      height: 44px;
-      border-radius: 4px;
+      flex: 0 0 auto;
+      width: 72px;
+      height: 72px;
+      border-radius: 6px;
       border: 1px solid #cbd5e1;
       image-rendering: pixelated;
+    }
+
+    .bivariate-legend-keys {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .legend-key {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      min-width: 0;
+      font-size: 0.72rem;
+      line-height: 1.25;
+      color: #334155;
+
+      .key-axis {
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-weight: 700;
+        color: var(--swarm-muted);
+        white-space: nowrap;
+      }
+      .key-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+      .key-dot-x { background: rgb(0, 0, 255); }
+      .key-dot-y { background: rgb(255, 0, 0); }
+
+      .key-name {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+    }
+
+    .legend-hint {
+      font-size: 0.62rem;
+      color: var(--swarm-subtle);
     }
   }
 }
@@ -337,10 +392,17 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  width: 100%;
+  width: 480px; // same as the map (#hexbin)
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
   gap: 4px;
   margin-top: 4px;
   position: relative;
+
+  &.compare-controls {
+    width: 100%;
+    max-width: none;
+  }
 
   .toggles-row {
     display: flex;
@@ -418,14 +480,19 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    flex-shrink: 0;
+    flex: 1 1 0;
+    min-width: 0;
+
+    .mat-mdc-form-field {
+      flex: 1 1 0;
+      min-width: 0;
+    }
   }
 
   .mat-mdc-form-field {
-    width: 175px;
-    min-width: 175px;
-    max-width: 175px;
-    flex-shrink: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: none;
 
     // Compact height — default filled container is 56px, reduce to ~44px
     --mat-form-field-container-height: 44px;
@@ -569,8 +636,8 @@
 
     .mat-mdc-form-field {
       font-size: 0.82rem;
-      min-width: 120px;
-      max-width: 190px;
+      min-width: 0;
+      max-width: none;
     }
   }
 }

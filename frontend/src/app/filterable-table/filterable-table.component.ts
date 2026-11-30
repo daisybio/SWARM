@@ -9,9 +9,24 @@ import { TranslatePipe } from '../translate.pipe';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { MatDialog } from '@angular/material/dialog';
+import { ProgenyGenesDialogComponent } from '../progeny-genes-dialog/progeny-genes-dialog.component';
 import { InfoService } from '../info.service';
 import { GeneSymbolService, readCanonicalHeader } from '../gene-symbol.service';
 import { applyCellValues, BarcodeValueMap, CELL_VALUE_SINK, CellValueSink } from '../cell-values';
+
+/** An extra per-row toggle button column supplied by the parent (e.g. the Differential Motif Activity tab's
+ * "Show motif" / "Show TF expression"). The parent keeps the state: `customActive` says which button is on. */
+export interface CustomRowAction {
+  id: string;
+  /** Column header text and its hover info. */
+  header: string;
+  info: string;
+  /** Value the button acts on for a row (e.g. the motif id, or the TF gene); '' disables the button for the row. */
+  valueOf: (row: any) => string;
+  /** Hover text of a row's button. */
+  tooltip: (row: any, value: string, active: boolean) => string;
+}
 
 @Component({
   selector: 'app-table',
@@ -59,6 +74,33 @@ export class FilterableTableComponent implements OnInit, OnChanges {
   /** Drop rows whose every column is missing (NaN/null/empty) -- e.g. genes with zero expression in
    * every cell, whose Moran's I / Geary's C etc. are all NaN and carry no information. */
   @Input() hideEmptyRows: boolean = false;
+  /** Pathway tables: clicking the index (pathway name) opens the PROGENy gene-list modal. */
+  @Input() progenyIndexClick: boolean = false;
+  /** Hover texts that replace the global column info for this table (e.g. the DMA p-value caveat). */
+  @Input() columnInfoOverrides: { [col: string]: string } = {};
+  /** Extra toggle-button columns driven by the parent (see CustomRowAction). */
+  @Input() customActions: CustomRowAction[] = [];
+  /** Which custom button is currently on (action id + the value it acts on), or null. */
+  @Input() customActive: { id: string; value: string } | null = null;
+  /** A custom button was clicked; `active` = the new state (false = it was clicked again to switch it off). */
+  @Output() customAction = new EventEmitter<{ id: string; value: string; active: boolean }>();
+
+  isCustomActive(a: CustomRowAction, row: any): boolean {
+    const v = a.valueOf(row);
+    return !!v && !!this.customActive && this.customActive.id === a.id && this.customActive.value === v;
+  }
+
+  onCustomAction(a: CustomRowAction, row: any): void {
+    const value = a.valueOf(row);
+    if (!value) return;
+    this.customAction.emit({ id: a.id, value, active: !this.isCustomActive(a, row) });
+  }
+
+  /** Column header hover: table-specific override first, then the global column info. */
+  columnInfo(col: string): string {
+    return this.columnInfoOverrides[col] ?? this.columnInfoOverrides[col.toLowerCase()] ?? '';
+  }
+
   /** How many rows hideEmptyRows removed (shown as a note under the table). */
   hiddenEmptyRowCount = 0;
   @Output() featuresUpdated = new EventEmitter<void>();
@@ -71,6 +113,7 @@ export class FilterableTableComponent implements OnInit, OnChanges {
     private el: ElementRef,
     public infoService: InfoService,
     private geneSymbols: GeneSymbolService,
+    private dialog: MatDialog,
     /** The map owner (HexagonPlotComponent), when this table lives inside it: fetched values go
      * through it so they reach every cell of the side, not just the bound (drawn) subset. */
     @Optional() @Inject(CELL_VALUE_SINK) private cellValueSink: CellValueSink | null,
@@ -264,6 +307,10 @@ export class FilterableTableComponent implements OnInit, OnChanges {
    * symbol for. Non-gene indexes (motif ids, cluster names) are untouched — see
    * GeneSymbolService.
    */
+  openProgenyGenes(pathway: string): void {
+    this.dialog.open(ProgenyGenesDialogComponent, { width: '560px', maxHeight: '90vh', data: { pathway } });
+  }
+
   displayIndex(value: any): string {
     if (typeof value !== 'string') return value;
     // canonicalCase: one casing for gene names some tables store lower-case (`lamp5`), when the
@@ -606,6 +653,81 @@ export class FilterableTableComponent implements OnInit, OnChanges {
 
     const index = Array.from(motifs).join(','); // backend will split and sum
     void this.fetchAndUpdate('chromvar_spot_scores', index);
+  }
+
+  /** Max motifs ticked at once by "Select all filtered", so the map is not summed over hundreds by accident. */
+  readonly maxSelectAll = 200;
+
+  get hasChromvarAction(): boolean {
+    return this.separateActions().includes('chromvar_spot_scores');
+  }
+
+  /** Motif ids of all rows passing the current filter (all pages). */
+  private get filteredMotifIds(): string[] {
+    return this.filteredRows.map((r) => this.getMotifId(r)).filter((id) => !!id && id !== 'undefined');
+  }
+
+  get filteredMotifCount(): number {
+    return this.filteredMotifIds.length;
+  }
+
+  /** Tick every filtered row (up to maxSelectAll), keep ticked ones, update the map once. */
+  selectAllFiltered(): void {
+    const ids = this.filteredMotifIds.slice(0, this.maxSelectAll);
+    let changed = false;
+    for (const id of ids) {
+      if (!this.sumMotifs.has(id)) {
+        this.sumMotifs.add(id);
+        changed = true;
+      }
+    }
+    if (changed) this.refreshChromvarSum();
+  }
+
+  /** Filtered motifs that are not ticked yet. */
+  private get filteredUnticked(): string[] {
+    return this.filteredMotifIds.filter((id) => !this.sumMotifs.has(id));
+  }
+
+  /** Number of motifs "Invert selection" would tick, when above maxSelectAll (else 0). */
+  get invertOverCap(): number {
+    const n = this.filteredUnticked.length;
+    return n > this.maxSelectAll ? n : 0;
+  }
+
+  get invertTooltip(): string {
+    const n = this.invertOverCap;
+    const base = 'Tick the unticked and untick the ticked motifs among the filtered rows';
+    return n ? `${base}. ${n} would be ticked; only the first ${this.maxSelectAll} are. Narrow the filter.` : base;
+  }
+
+  /** Among filtered rows (all pages) flip ticked/unticked; other rows keep their state. Map updated once. */
+  invertFilteredSelection(): void {
+    const ids = this.filteredMotifIds;
+    if (!ids.length) return;
+    const toTick = ids.filter((id) => !this.sumMotifs.has(id)).slice(0, this.maxSelectAll);
+    for (const id of ids) this.sumMotifs.delete(id);
+    for (const id of toTick) this.sumMotifs.add(id);
+    this.refreshChromvarSum();
+  }
+
+  clearSumSelection(): void {
+    if (!this.sumMotifs.size) return;
+    this.sumMotifs.clear();
+    this.refreshChromvarSum();
+  }
+
+  /** One backend call after a bulk change: base + ticked if a base motif is shown, else the ticked ones alone. */
+  private refreshChromvarSum(): void {
+    if (this.chromvarBaseMotif) this.updateChromvarCombinedIfReady();
+    else this.showSumChromvar();
+  }
+
+  get selectAllTooltip(): string {
+    const n = this.filteredMotifCount;
+    return n > this.maxSelectAll
+      ? `${n} motifs match; only the first ${this.maxSelectAll} are ticked. Narrow the filter.`
+      : 'Tick all motifs matching the filter (all pages) and show their sum';
   }
 
   get selectedSumCount(): number {

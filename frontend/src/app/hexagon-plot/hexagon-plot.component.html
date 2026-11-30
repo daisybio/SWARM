@@ -149,7 +149,7 @@
                 <div class="selected-gene-info">
                   <strong>Current selection</strong><br>
                   Score: {{ showMoranI ? "Moran's I" : "Geary's C" }}<br>
-                  Gene: {{ geneLabel(selectedGeneExpressionMain || selectedGeneExpressionCompare || meta['default_gene_expression_gene']) || 'None' }}
+                  Gene: {{ shownGeneLabel(false) || 'None' }}
                 </div>
 
                 <div class="moran-geary-toggle"
@@ -199,7 +199,7 @@
             <mat-tab label="Pathway Activity" [disabled]="!propertyAvailable('pathway_activity')">
               <div *ngIf="selectedView === 'pathway_activity'">
                 <app-regulatory-tables-panel kind="pathway_activity" [isCompare]="false" [meta]="meta"
-                  [selectedItemMap]="selectedItemByView" [features]="features" [datasetId]="selectedDataset?.id"
+                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
                   (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
@@ -262,7 +262,7 @@
             <mat-tab label="TF Activity" [disabled]="!propertyAvailable('tf_activity')">
               <div *ngIf="selectedView === 'tf_activity'">
                 <app-regulatory-tables-panel kind="tf_activity" [isCompare]="false" [meta]="meta"
-                  [selectedItemMap]="selectedItemByView" [features]="features" [datasetId]="selectedDataset?.id"
+                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
                   (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
@@ -287,7 +287,8 @@
             <mat-tab label="Differential Motif Activity" [disabled]="!this.meta['diff_motif_activity_top_motifs']">
               <app-differential-motif-activity-panel
                 [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"
-                (groupingSelected)="onDmaGroupingSelected($event, false)"></app-differential-motif-activity-panel>
+                #dmaPanelMain [mapView]="selectedView" (showRequest)="onDmaShow($event, false)" (groupingSelected)="onDmaGroupingSelected($event, false)"
+                (defaultGroupingReady)="onDmaDefaultGrouping($event, false)"></app-differential-motif-activity-panel>
             </mat-tab>
 
             <mat-tab label="Footprints" [disabled]="footprintPlotUrls.length === 0 && availableMotifs.length === 0">
@@ -341,7 +342,7 @@
             <mat-tab label="Ligand-Receptor Relationships" [disabled]="!propertyAvailable('ligand_receptor_relationships')">
               <div *ngIf="selectedView === 'ligand_receptor_relationships'">
                 <app-regulatory-tables-panel kind="ligand_receptor" [isCompare]="false" [meta]="meta"
-                  [selectedItemMap]="selectedItemByView" [features]="features" [datasetId]="selectedDataset?.id"
+                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
                   [showGlobalScores]="showGlobalLigandReceptorScores"
                   (showGlobalScoresChange)="showGlobalLigandReceptorScores = $event"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
@@ -354,7 +355,7 @@
               [disabled]="!propertyAvailable('cell_comp_tf_activity_similarity')">
               <div *ngIf="selectedView === 'cell_comp_tf_activity_similarity'">
                 <app-regulatory-tables-panel kind="cell_comp_tf_activity" [isCompare]="false" [meta]="meta"
-                  [selectedItemMap]="selectedItemByView" [features]="features" [datasetId]="selectedDataset?.id"
+                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
                   (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
@@ -455,7 +456,9 @@
               <mat-tab label="Gene Expression" [disabled]="!propertyAvailable('gene_expression', true)">
                 <div *ngIf="selectedCompareView === 'gene_expression'">
                   <div class="selected-gene-info">
-                    <h4>Gene Expression Comparison</h4>
+                    <strong>Current compare selection</strong><br>
+                    Score: {{ showMoranI ? "Moran's I" : "Geary's C" }}<br>
+                    Gene: {{ shownGeneLabel(true) || 'None' }}
                   </div>
 
                   <div class="moran-geary-toggle"
@@ -498,7 +501,7 @@
               <mat-tab label="Pathway Activity" [disabled]="!propertyAvailable('pathway_activity', true)">
                 <div *ngIf="selectedCompareView === 'pathway_activity'">
                   <app-regulatory-tables-panel kind="pathway_activity" [isCompare]="true" [meta]="metaCompare"
-                    [selectedItemMap]="selectedItemByViewCompare" [features]="compareFeatures"
+                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                     (itemSelected)="onItemSelected($event.event, $event.view, true)"
                     (tableLoadingChange)="onTableLoadingChange($event)"
@@ -563,7 +566,7 @@
                 [disabled]="!propertyAvailable('tf_activity', true)">
                 <div *ngIf="selectedCompareView === 'tf_activity'">
                   <app-regulatory-tables-panel kind="tf_activity" [isCompare]="true" [meta]="metaCompare"
-                    [selectedItemMap]="selectedItemByViewCompare" [features]="compareFeatures"
+                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                     (itemSelected)="onItemSelected($event.event, $event.view, true)"
                     (tableLoadingChange)="onTableLoadingChange($event)"
@@ -589,7 +592,8 @@
               <mat-tab label="Differential Motif Activity" [disabled]="!this.metaCompare['diff_motif_activity_top_motifs']">
                 <app-differential-motif-activity-panel
                   [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"
-                  (groupingSelected)="onDmaGroupingSelected($event, true)"></app-differential-motif-activity-panel>
+                  #dmaPanelCompare [mapView]="selectedCompareView" (showRequest)="onDmaShow($event, true)" (groupingSelected)="onDmaGroupingSelected($event, true)"
+                  (defaultGroupingReady)="onDmaDefaultGrouping($event, true)"></app-differential-motif-activity-panel>
               </mat-tab>
 
               <mat-tab label="Footprints"
@@ -647,7 +651,7 @@
                 [disabled]="!propertyAvailable('ligand_receptor_relationships', true)">
                 <div *ngIf="selectedCompareView === 'ligand_receptor_relationships'">
                   <app-regulatory-tables-panel kind="ligand_receptor" [isCompare]="true" [meta]="metaCompare"
-                    [selectedItemMap]="selectedItemByViewCompare" [features]="compareFeatures"
+                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                     [showGlobalScores]="showGlobalLigandReceptorScores"
                     (showGlobalScoresChange)="showGlobalLigandReceptorScores = $event"
@@ -661,7 +665,7 @@
                 [disabled]="!propertyAvailable('cell_comp_tf_activity_similarity', true)">
                 <div *ngIf="selectedCompareView === 'cell_comp_tf_activity_similarity'">
                   <app-regulatory-tables-panel kind="cell_comp_tf_activity" [isCompare]="true" [meta]="metaCompare"
-                    [selectedItemMap]="selectedItemByViewCompare" [features]="compareFeatures"
+                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                     (itemSelected)="onItemSelected($event.event, $event.view, true)"
                     (tableLoadingChange)="onTableLoadingChange($event)"

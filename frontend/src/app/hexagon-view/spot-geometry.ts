@@ -30,6 +30,8 @@ export interface SpotLayout {
   latticeAngle: number;
   /** Median area-equivalent cell radius from `cell_area`, if usable (cells only). */
   medianCellRadius: number | null;
+  /** Data units per micron of the original coordinates (the geojson coordinates are scaled by this; cell_area is in um^2). */
+  coordScale: number;
 }
 
 /** Fraction of the touching size hexagons are drawn at (1 = no gap). */
@@ -77,7 +79,7 @@ function median(a: number[]): number {
  * Measures the layout of a dataset from (a sample of) its spot centers with a uniform bucket
  * grid -- O(n) to build, a few thousand k-NN queries -- and caches it per features array.
  */
-export function measureSpotLayout(features: CellFeature[]): SpotLayout {
+export function measureSpotLayout(features: CellFeature[], coordScale = 1): SpotLayout {
   const cached = layoutCache.get(features);
   if (cached) return cached;
 
@@ -86,7 +88,7 @@ export function measureSpotLayout(features: CellFeature[]): SpotLayout {
     const c = spotCenter(f);
     if (c && Number.isFinite(c[0]) && Number.isFinite(c[1])) pts.push(c);
   }
-  const fallback: SpotLayout = { kind: 'cells', pitch: 1, d6: 2, latticeAngle: 0, medianCellRadius: null };
+  const fallback: SpotLayout = { kind: 'cells', pitch: 1, d6: 2, latticeAngle: 0, medianCellRadius: null, coordScale };
   if (pts.length < 8) {
     layoutCache.set(features, fallback);
     return fallback;
@@ -167,7 +169,7 @@ export function measureSpotLayout(features: CellFeature[]): SpotLayout {
     const cstep = Math.max(1, Math.floor(features.length / 5000));
     for (let i = 0; i < features.length; i += cstep) {
       const a = +(features[i].properties as any)?.cell_area;
-      if (Number.isFinite(a) && a > 0) radii.push(Math.sqrt(a / Math.PI));
+      if (Number.isFinite(a) && a > 0) radii.push(Math.sqrt(a / Math.PI) * coordScale);
     }
     const r = median(radii);
     // Only trust cell_area when it is in the same units as the coordinates (cells shouldn't be
@@ -175,7 +177,7 @@ export function measureSpotLayout(features: CellFeature[]): SpotLayout {
     if (Number.isFinite(r) && r > 0.1 * pitch && r < 3 * pitch) medianCellRadius = r;
   }
 
-  const layout: SpotLayout = { kind, pitch, d6: Number.isFinite(d6) ? d6 : 2 * pitch, latticeAngle, medianCellRadius };
+  const layout: SpotLayout = { kind, pitch, d6: Number.isFinite(d6) ? d6 : 2 * pitch, latticeAngle, medianCellRadius, coordScale };
   layoutCache.set(features, layout);
   return layout;
 }
@@ -188,7 +190,7 @@ function circleRadius(f: CellFeature, layout: SpotLayout): number {
     default: {
       if (layout.medianCellRadius !== null) {
         const a = +(f.properties as any)?.cell_area;
-        if (Number.isFinite(a) && a > 0) return Math.sqrt(a / Math.PI);
+        if (Number.isFinite(a) && a > 0) return Math.sqrt(a / Math.PI) * layout.coordScale;
         return layout.medianCellRadius;
       }
       return 0.5 * layout.pitch;

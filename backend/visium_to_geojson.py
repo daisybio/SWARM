@@ -1,5 +1,6 @@
 import argparse
 import os
+import re
 import geopandas as gpd
 import numpy as np
 import pandas as pd
@@ -32,25 +33,8 @@ sponge_score_names = [
 genewise_scores = ["moranI", "gearyC"]
 motifwise_scores = ["chromvar_moranI", "chromvar_gearyC"]
 
-# JASPAR 2024 CORE (Homo sapiens) class and family per motif ID, exported from the pipeline's multiome container by
-# scripts/jaspar/make_jaspar_annotation.sh. Lets users find motif families in the ChromVar table (e.g. AP-1 = 'Fos-related' /
-# 'Jun-related'), which the TF names alone do not say.
-JASPAR_ANNOTATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "jaspar2024_core_hsapiens_annotation.tsv")
+from jaspar_annotation import add_jaspar_columns  # TF + JASPAR_family/_class on motif tables (shared with the patch scripts)
 
-
-def add_jaspar_columns(table: pd.DataFrame) -> pd.DataFrame:
-    """Insert JASPAR_family and JASPAR_class after the TF column of a chromVAR motif table, matched by motif ID (the motif_id
-    column, else the index). IDs not in the annotation get an empty string; without the resource file the table is unchanged."""
-    if not isinstance(table, pd.DataFrame) or not os.path.exists(JASPAR_ANNOTATION):
-        return table
-    ann = pd.read_csv(JASPAR_ANNOTATION, sep="\t", dtype=str).set_index("motif_id")
-    ids = table["motif_id"].astype(str) if "motif_id" in table.columns else pd.Series(table.index.astype(str), index=table.index)
-    out = table.copy()
-    pos = out.columns.get_loc("TF") + 1 if "TF" in out.columns else len(out.columns)
-    for k, (col, src) in enumerate([("JASPAR_family", "jaspar_family"), ("JASPAR_class", "jaspar_class")]):
-        if col not in out.columns:
-            out.insert(pos + k, col, ids.map(ann[src]).fillna("").values)
-    return out
 cluster_wise_scores = ["diff_motif_activity_top_motifs"]
 
 
@@ -503,6 +487,18 @@ if __name__ == "__main__":
     # Add meta information like ligand receptor pair names for api fetching
     meta_dict = {}
 
+    # Declared data type of every obs column (same rule as the pipeline's swarm_tool_meta.obs_column_types): the viewer
+    # colours by this instead of guessing from the values. Cluster labels (leiden, louvain*) are always categorical.
+    meta_dict["column_types"] = {
+        str(c): "categorical"
+        if re.match(r"^(leiden|louvain)(_.*)?$", str(c), re.IGNORECASE)
+        or not pd.api.types.is_numeric_dtype(spatial_data.obs[c])
+        or isinstance(spatial_data.obs[c].dtype, pd.CategoricalDtype)
+        or pd.api.types.is_bool_dtype(spatial_data.obs[c])
+        else "numeric"
+        for c in spatial_data.obs.columns
+    }
+
     meta_dict["leiden_cluster_annotations"] = {}
 
     if "leiden" in spatial_data.obs.columns:
@@ -543,7 +539,7 @@ if __name__ == "__main__":
             if global_score in spatial_data.uns:
                 table = spatial_data.uns[global_score]
                 if global_score in motifwise_scores:
-                    table = add_jaspar_columns(table)
+                    table = add_jaspar_columns(table, dict(spatial_data.uns.get("chromvar_motif_tf") or {}))
                 meta_dict[global_score] = table.to_dict()
 
     # Every cell's baked-in properties["gene_expression"] (see Hexagons.to_geojson's own
@@ -722,10 +718,10 @@ if __name__ == "__main__":
         for comparison, df in spatial_data.uns["diff_motif_activity_top_motifs"].items():
             # If stored as DataFrame, convert to table-friendly dict
             if isinstance(df, pd.DataFrame):
-                meta_dict["diff_motif_activity_top_motifs"][comparison] = df.to_dict()
+                meta_dict["diff_motif_activity_top_motifs"][comparison] = add_jaspar_columns(df, dict(spatial_data.uns.get("chromvar_motif_tf") or {})).to_dict()
             else:
                 # fallback in case it already came in as a plain dict-like object
-                meta_dict["diff_motif_activity_top_motifs"][comparison] = pd.DataFrame(df).to_dict()
+                meta_dict["diff_motif_activity_top_motifs"][comparison] = add_jaspar_columns(pd.DataFrame(df), dict(spatial_data.uns.get("chromvar_motif_tf") or {})).to_dict()
 
     geojson_data["meta"] = meta_dict
 

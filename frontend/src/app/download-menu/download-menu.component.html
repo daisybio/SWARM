@@ -1,6 +1,8 @@
 <div class="dropdown">
   <button class="header-btn" (click)="toggleMenu()">Download data</button>
   <div class="dropdown-content" *ngIf="menuOpen">
+    <label class="hl-option" title="Keep the black outlines of the selected cell and cluster in SVG / PNG"><input type="checkbox" [(ngModel)]="includeHighlights" /> with highlights</label>
+    <label class="hl-option" title="Add the map legend (title and colour scale) below the map in SVG / PNG"><input type="checkbox" [(ngModel)]="includeLegend" /> with legend</label>
     <button (click)="downloadSvg()">SVG</button>
     <button (click)="downloadPng()">PNG</button>
     <button (click)="downloadGeojson()">GeoJSON</button>

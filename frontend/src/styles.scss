@@ -764,6 +764,9 @@ body,
   }
 }
 
+/* Overlays (tooltips, menus, dialogs) must sit above the app header (z-index 2000) and the pinned tab headers. */
+.cdk-overlay-container { z-index: 3000; }
+
 /* Material Tooltip Multi-line and Sizing Enhancement */
 .mat-mdc-tooltip .mdc-tooltip__surface {
   max-width: 320px !important;

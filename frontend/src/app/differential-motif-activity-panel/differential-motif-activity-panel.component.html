@@ -1,7 +1,7 @@
 <div *ngIf="groupings.length >= 2" class="dma-group-by">
   <mat-form-field appearance="fill">
     <mat-label>Group by</mat-label>
-    <mat-select [(value)]="selectedGrouping">
+    <mat-select [value]="selectedGrouping" (selectionChange)="onGroupingChange($event.value)">
       <mat-option *ngFor="let g of groupings" [value]="g.col">{{ g.label }}</mat-option>
     </mat-select>
   </mat-form-field>
@@ -13,7 +13,9 @@
   <div *ngFor="let c of grouping.comparisons">
     <h4>{{ c.title }}</h4>
 
-    <app-table [data]="c.table" [actionColumns]="[]" [showIndexColumn]="false"></app-table>
+    <app-table [data]="c.table" [actionColumns]="[]" [showIndexColumn]="false"
+      [columnInfoOverrides]="columnInfoOverrides" [customActions]="customActions" [customActive]="activeShown"
+      (customAction)="onCustomAction($event)"></app-table>
 
     <br />
   </div>

@@ -3,6 +3,19 @@
     {{ emptyMessage }}
   </div>
 
+  <div *ngIf="hasData() && hasChromvarAction" class="sum-toolbar">
+    <button class="btn btn-pill" (click)="selectAllFiltered()" [disabled]="!filteredMotifCount" [title]="selectAllTooltip">
+      Select all filtered ({{ filteredMotifCount > maxSelectAll ? maxSelectAll + ' of ' + filteredMotifCount : filteredMotifCount }})
+    </button>
+    <button class="btn btn-pill" (click)="invertFilteredSelection()" [disabled]="!filteredMotifCount" [title]="invertTooltip">
+      Invert selection<ng-container *ngIf="invertOverCap"> ({{ maxSelectAll }} of {{ invertOverCap }})</ng-container>
+    </button>
+    <button class="btn btn-pill" (click)="clearSumSelection()" [disabled]="!selectedSumCount" title="Untick all motifs">
+      Clear selection
+    </button>
+    <span class="sum-count" *ngIf="selectedSumCount">{{ selectedSumCount }} ticked</span>
+  </div>
+
   <div *ngIf="hasData()" class="table-scroll">
 
     <table class="ftable">
@@ -10,7 +23,7 @@
         <tr>
           <th class="index-col" *ngIf="showIndexColumn" (click)="toggleSort('index')"
             [matTooltip]="infoService.getColumnInfo(indexColumnLabel) || infoService.getColumnInfo('index') || ''"
-            matTooltipPosition="above">
+            matTooltipPosition="below">
             <div class="th-content">
               <span class="col-title">{{ indexColumnLabel }}</span>
               <input class="input header-search-input" [(ngModel)]="filters['index']" placeholder="Filter..." (click)="$event.stopPropagation()" />
@@ -21,8 +34,8 @@
           </th>
 
           <th *ngFor="let col of columns" class="other-col" (click)="toggleSort(col)"
-            [matTooltip]="(isMergedAction(col) ? actionInfo(col) : '') || infoService.getColumnInfo(col) || ''"
-            matTooltipPosition="above">
+            [matTooltip]="columnInfo(col) || (isMergedAction(col) ? actionInfo(col) : '') || infoService.getColumnInfo(col) || ''"
+            matTooltipPosition="below">
             <div class="th-content">
               <span class="col-title">{{ col | translate | async }}</span>
               <input *ngIf="isSearchableColumn(col)" class="input header-search-input" [(ngModel)]="filters[col]" placeholder="Filter..." (click)="$event.stopPropagation()" />
@@ -34,9 +47,12 @@
 
           <!-- an action column with a data column of the same name (a score and its Show button) is merged into that data column -->
           <th *ngFor="let action of separateActions()" class="action-col" [class.on-map]="shownOnMap?.action === action"
-            [matTooltip]="actionInfo(action)" matTooltipPosition="above">
+            [matTooltip]="actionInfo(action)" matTooltipPosition="below">
             {{ action === 'show_on_plot' ? 'Show on plot' : (action | translate | async) }}
           </th>
+
+          <th *ngFor="let a of customActions" class="action-col" [class.on-map]="customActive?.id === a.id"
+            [matTooltip]="a.info" matTooltipPosition="below">{{ a.header }}</th>
         </tr>
       </thead>
 
@@ -70,7 +86,8 @@
       </tbody> -->
       <tbody>
         <tr *ngFor="let row of pagedRows">
-          <td class="index-col" *ngIf="showIndexColumn" [title]="indexTitle(row.index)">{{ displayIndex(row.index) }}</td>
+          <td class="index-col" *ngIf="showIndexColumn" [title]="progenyIndexClick ? 'Show PROGENy genes' : indexTitle(row.index)"
+            [class.clickable-index]="progenyIndexClick" (click)="progenyIndexClick && openProgenyGenes(row.index)">{{ displayIndex(row.index) }}</td>
 
           <td *ngFor="let col of columns" class="other-col">
             <ng-container *ngIf="isMergedAction(col); else plainValue">
@@ -97,6 +114,12 @@
                 {{ isShown(action, row) ? 'On map' : 'Show' }}
               </button>
             </ng-template>
+          </td>
+
+          <td *ngFor="let a of customActions" class="action-col">
+            <button class="btn btn-pill" [class.active]="isCustomActive(a, row)" [class.inactive]="!a.valueOf(row)" [attr.aria-disabled]="!a.valueOf(row)"
+              [matTooltip]="a.tooltip(row, a.valueOf(row), isCustomActive(a, row))" matTooltipPosition="below"
+              (click)="onCustomAction(a, row)">{{ isCustomActive(a, row) ? 'On map' : 'Show' }}</button>
           </td>
         </tr>
       </tbody>

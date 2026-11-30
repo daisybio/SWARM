@@ -1,17 +1,23 @@
 import { Component, ElementRef, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { GeoDataService } from '../geo-data.service';
 import { HttpClient } from '@angular/common/http';
 import { SessionService } from '../session.service';
+import { HexagonViewComponent } from '../hexagon-view/hexagon-view.component';
 
 @Component({
   selector: 'app-download-menu',
-  imports: [CommonModule],
+  imports: [CommonModule, FormsModule],
   templateUrl: './download-menu.component.html',
   styleUrl: './download-menu.component.scss',
 })
 export class DownloadMenuComponent {
   menuOpen = false;
+  /** Image downloads (SVG/PNG): keep the black outlines of the selected cell / cluster members (default) or drop them. */
+  includeHighlights = true;
+  /** Image downloads (SVG/PNG): append the map legend (title + colour scale) below the map. */
+  includeLegend = true;
 
   constructor(
     private eRef: ElementRef,
@@ -49,6 +55,96 @@ export class DownloadMenuComponent {
     }
   }
 
+  /** Removes the selection / cluster highlight outlines (black strokes set by updateSelectionHighlight) from a cloned map SVG. */
+  private stripHighlights(svg: SVGSVGElement): void {
+    svg.querySelectorAll<SVGPathElement>('path[stroke="#000"]').forEach((el) => {
+      el.setAttribute('stroke', 'transparent');
+      el.setAttribute('stroke-width', '1px');
+    });
+  }
+
+  /**
+   * Draws the legend that is currently shown over the main map (HTML overlay) as SVG elements in a strip below
+   * the map and enlarges the clone's viewBox accordingly. Reads the overlay DOM, so it shows exactly what is on screen
+   * (continuous: gradient + min/max, categorical: swatches + labels, bivariate: blend image + axis names).
+   */
+  private appendLegend(svg: SVGSVGElement, shown: DOMRect): void {
+    const overlay = document.querySelector<HTMLElement>('#main-map-container .map-legend-overlay');
+    const vb = svg.viewBox.baseVal;
+    // `shown` must come from the LIVE svg: the clone is detached, so its getBoundingClientRect() is all zeros.
+    if (!overlay || !vb || vb.width <= 0 || vb.height <= 0 || shown.width <= 0) return;
+
+    const NS = 'http://www.w3.org/2000/svg';
+    // The map SVG is letterboxed (preserveAspectRatio meet): one screen pixel = 1/min(w/vbW, h/vbH) viewBox units.
+    const scale = Math.min(shown.width / vb.width, shown.height > 0 ? shown.height / vb.height : Infinity);
+    const u = 1 / scale; // viewBox units per screen pixel
+    const pad = 12 * u;
+    const g = document.createElementNS(NS, 'g');
+    const mk = (tag: string, attrs: Record<string, string | number>, text?: string): SVGElement => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+      if (text !== undefined) el.textContent = text;
+      return el;
+    };
+    const txt = (x: number, y: number, size: number, text: string, extra: Record<string, string | number> = {}) =>
+      mk('text', { x, y, 'font-size': size * u, 'font-family': 'sans-serif', fill: '#222', ...extra }, text);
+    const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1) + '\u2026' : t);
+    const content = (sel: string) => overlay.querySelector(sel)?.textContent?.trim() ?? '';
+
+    let y = vb.y + vb.height + pad;
+    const x0 = vb.x + pad;
+    const title = content('.legend-title');
+    g.appendChild(txt(x0, y + 14 * u, 14, clip(title, 90), { 'font-weight': 'bold' }));
+    y += 24 * u;
+
+    const bar = overlay.querySelector<HTMLElement>('.gradient-bar');
+    const cats = Array.from(overlay.querySelectorAll<HTMLElement>('.legend-category-item'));
+    const canvas = overlay.querySelector<HTMLCanvasElement>('canvas.bivariate-legend-canvas');
+    if (bar) {
+      const colors = Array.from(getComputedStyle(bar).backgroundImage.matchAll(/(rgba?\([^)]*\)|#[0-9a-fA-F]{3,8})(?:\s+([\d.]+)%)?/g));
+      const stops = colors.map((m, i) => [m[0], m[1], m[2] ?? String((100 * i) / Math.max(1, colors.length - 1))]);
+      const w = Math.min(vb.width - 2 * pad, 320 * u);
+      const id = 'dl-legend-grad';
+      const grad = document.createElementNS(NS, 'linearGradient');
+      grad.setAttribute('id', id);
+      stops.forEach((m) => grad.appendChild(mk('stop', { offset: `${m[2]}%`, 'stop-color': m[1] })));
+      g.appendChild(grad);
+      g.appendChild(mk('rect', { x: x0, y, width: w, height: 14 * u, fill: `url(#${id})`, stroke: '#888', 'stroke-width': 0.5 * u }));
+      const labels = Array.from(overlay.querySelectorAll('.gradient-labels span')).map((e) => e.textContent?.trim() ?? '');
+      g.appendChild(txt(x0, y + 28 * u, 12, labels[0] ?? ''));
+      g.appendChild(txt(x0 + w, y + 28 * u, 12, labels[1] ?? '', { 'text-anchor': 'end' }));
+      y += 36 * u;
+    } else if (cats.length) {
+      const perCol = 12;
+      const colW = 210 * u;
+      cats.forEach((el, i) => {
+        const col = Math.floor(i / perCol);
+        const row = i % perCol;
+        const color = getComputedStyle(el.querySelector('.category-color-swatch') as HTMLElement).backgroundColor;
+        const cx = x0 + col * colW;
+        const cy = y + row * 18 * u;
+        g.appendChild(mk('rect', { x: cx, y: cy, width: 12 * u, height: 12 * u, fill: color, stroke: '#888', 'stroke-width': 0.5 * u }));
+        g.appendChild(txt(cx + 18 * u, cy + 11 * u, 12, clip(el.querySelector('.category-label')?.textContent?.trim() ?? '', 28)));
+      });
+      y += Math.min(cats.length, perCol) * 18 * u;
+    } else if (canvas) {
+      const size = 100 * u;
+      g.appendChild(mk('image', { x: x0, y, width: size, height: size, href: canvas.toDataURL('image/png') }));
+      const keys = Array.from(overlay.querySelectorAll<HTMLElement>('.legend-key')).map(
+        (k) => `${k.querySelector('.key-axis')?.textContent?.replace(/\u00a0/g, ' ').trim()} ${k.querySelector('.key-name')?.textContent?.trim() ?? ''}`,
+      );
+      keys.forEach((k, i) => g.appendChild(txt(x0 + size + 12 * u, y + (20 + i * 20) * u, 12, clip(k, 60))));
+      g.appendChild(txt(x0 + size + 12 * u, y + (20 + keys.length * 20) * u, 11, content('.legend-hint'), { fill: '#555' }));
+      y += size;
+    }
+    y += pad;
+
+    const bg = mk('rect', { x: vb.x, y: vb.y + vb.height, width: vb.width, height: y - (vb.y + vb.height), fill: '#ffffff' });
+    svg.appendChild(bg);
+    svg.appendChild(g);
+    svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${y - vb.y}`);
+  }
+
   downloadSvg() {
     this.menuOpen = false;
     const svg = document.querySelector<HTMLDivElement>('#hexbin > svg');
@@ -58,6 +154,21 @@ export class DownloadMenuComponent {
     }
 
     const clonedSvg = svg.cloneNode(true) as SVGSVGElement;
+    HexagonViewComponent.mainInstance?.fillCloneWithAllCells(clonedSvg); // Xenium: all cells, not the on-screen sample
+    if (!this.includeHighlights) this.stripHighlights(clonedSvg);
+    if (this.includeLegend) {
+      this.appendLegend(clonedSvg, svg.getBoundingClientRect());
+      // a viewBox-only SVG: give it a size so it opens in the same aspect as the extended viewBox
+      const vbn = clonedSvg.viewBox.baseVal;
+      const r = svg.getBoundingClientRect();
+      if (vbn.width > 0 && r.width > 0 && r.height > 0) {
+        const sc = Math.min(r.width / 1000, r.height / 1000); // original viewBox is 1000 x 1000
+        clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        clonedSvg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
+        clonedSvg.setAttribute('width', String(vbn.width * sc));
+        clonedSvg.setAttribute('height', String(vbn.height * sc));
+      }
+    }
 
     const svgData = new XMLSerializer().serializeToString(clonedSvg);
     const svgBlob = new Blob([svgData], {
@@ -87,8 +198,13 @@ export class DownloadMenuComponent {
     // The map SVG only has a viewBox (no width/height), so an <img> of it has no size of its own: drawing
     // it onto a fixed canvas stretched it to that canvas' shape (distorted) from a tiny default raster
     // (blurry). Give the clone an explicit size in the map's own aspect ratio, big enough for print.
-    const viewBox = svgElement.viewBox.baseVal;
     const shown = svgElement.getBoundingClientRect();
+    // Clone the SVG to avoid mutating the original
+    const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
+    HexagonViewComponent.mainInstance?.fillCloneWithAllCells(clonedSvg); // Xenium: all cells, not the on-screen sample
+    if (!this.includeHighlights) this.stripHighlights(clonedSvg);
+    if (this.includeLegend) this.appendLegend(clonedSvg, shown); // extends the clone's viewBox downwards
+    const viewBox = clonedSvg.viewBox.baseVal;
     const aspect = viewBox && viewBox.width > 0 && viewBox.height > 0
       ? viewBox.width / viewBox.height
       : (shown.width && shown.height ? shown.width / shown.height : 1);
@@ -96,8 +212,6 @@ export class DownloadMenuComponent {
     const width = aspect >= 1 ? LONG_SIDE : Math.round(LONG_SIDE * aspect);
     const height = aspect >= 1 ? Math.round(LONG_SIDE / aspect) : LONG_SIDE;
 
-    // Clone the SVG to avoid mutating the original
-    const clonedSvg = svgElement.cloneNode(true) as SVGSVGElement;
     clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
     clonedSvg.setAttribute('width', String(width));
     clonedSvg.setAttribute('height', String(height));

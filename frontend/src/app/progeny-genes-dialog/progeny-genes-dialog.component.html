@@ -1,0 +1,29 @@
+<div class="progeny-dialog-container">
+  <div class="dialog-header">
+    <h2>PROGENy genes: {{ data.pathway }} ({{ rows.length }}<ng-container *ngIf="rows.length !== genes.length"> of {{ genes.length }}</ng-container>)</h2>
+    <button mat-icon-button type="button" (click)="dialogRef.close()" aria-label="Close"><mat-icon>close</mat-icon></button>
+  </div>
+  <div class="dialog-body">
+    <input class="input" [(ngModel)]="search" placeholder="Search gene..." />
+    <div *ngIf="loading" class="msg">Loading...</div>
+    <div *ngIf="error" class="msg">{{ error }}</div>
+    <div class="table-scroll" *ngIf="!loading && !error">
+      <table class="gtable">
+        <thead>
+          <tr>
+            <th (click)="toggleSort('gene')">Gene <mat-icon *ngIf="sortColumn === 'gene'">{{ sortAsc ? 'arrow_upward' : 'arrow_downward' }}</mat-icon></th>
+            <th (click)="toggleSort('weight')">Weight <mat-icon *ngIf="sortColumn === 'weight'">{{ sortAsc ? 'arrow_upward' : 'arrow_downward' }}</mat-icon></th>
+            <th (click)="toggleSort('p_value')">p-value <mat-icon *ngIf="sortColumn === 'p_value'">{{ sortAsc ? 'arrow_upward' : 'arrow_downward' }}</mat-icon></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr *ngFor="let g of rows">
+            <td>{{ g.gene }}</td>
+            <td [class.pos]="g.weight > 0" [class.neg]="g.weight < 0">{{ g.weight | number:'1.2-3' }}</td>
+            <td>{{ fmtP(g.p_value) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>

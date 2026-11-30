@@ -148,7 +148,7 @@ export class InfoComponent implements OnDestroy {
       },
       {
         name: 'Footprint analysis', enabled: !!ds?.use_footprinting, requirement: 'optional',
-        note: 'Requires Multiome plus an ATAC fragments file and its .tbi index. Genome-wide footprints are spatial; the gene-specific footprints behind GRN evaluation are computed on dissociated clusters instead, not in space.',
+        note: 'Requires Multiome plus an ATAC fragments file and its .tbi index. Genome-wide footprints are spatial; the gene-specific footprints behind GRN evaluation are computed on single-cell (not mapped) clusters instead, not in space.',
       },
       {
         name: "Moran's I spatial autocorrelation", enabled: !!ds?.use_moranI, requirement: 'optional',
@@ -393,7 +393,7 @@ export class InfoComponent implements OnDestroy {
             note: 'Required for computing further footprints on demand.',
           },
           {
-            name: 'Footprints object (dissociated)', key: 'dissociated_obj_footprints_path', path: ds?.dissociated_obj_footprints_path, requirement: 'optional',
+            name: 'Footprints object (single-cell, not mapped)', key: 'dissociated_obj_footprints_path', path: ds?.dissociated_obj_footprints_path, requirement: 'optional',
             note: 'Cell-level counterpart of the object above.',
           },
         ],

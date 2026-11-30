@@ -70,6 +70,9 @@ export interface HexagonRenderContext {
   sharedScaleFeatures?: CellFeature[] | null;
   /** Circles (real spot/cell size) or hexagons (tiled with a gap); see spot-geometry.ts. */
   spotShape: SpotShape;
+  /** Data units per micron (Xenium / MERFISH type): the geojson coordinates are the original um coordinates times this
+   * (meta.coordinate_scale; 0.5 for the pipeline's geojson). Used for the scale bar and for cell-area circle radii. */
+  coordScale?: number;
 }
 
 /**
@@ -244,7 +247,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
    * child of the <svg> rather than of the zoomed <g>, so it is a fixed inset and is unaffected by
    * this transform.
    */
-  private static readonly ZOOM_SCALE_EXTENT: [number, number] = [0.35, 5];
+  private static readonly ZOOM_SCALE_EXTENT: [number, number] = [0.35, 40];
 
   // ======= Xenium detail-window state =======
   /** Per instance: clip-path ids are document-global, and with two maps on the page a shared id
@@ -256,12 +259,20 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
   private currentProjection: d3.GeoIdentityTransform | null = null;
   /** Planar bounds per feature array (arrays are replaced, never mutated, on a new dataset). */
   private static readonly boundsCache = new WeakMap<CellFeature[], [[number, number], [number, number]]>();
-  /** Magnifier window size in map (viewBox) units; 80 was ~37 px on screen, too small to use. */
-  private readonly detailSize = 200;
+  /** Magnifier window size in map (viewBox) units; 80 was ~37 px on screen, too small to use; 200 was still small for dense Xenium sections. */
+  private readonly detailSize = 300;
   private detailVisible = false;
   private detailScreenPos: { x: number; y: number } | null = null;
   private keydownHandler: ((event: KeyboardEvent) => void) | null = null;
   private lastRenderCtx: HexagonRenderContext | null = null;
+
+  /** True for a single-cell imaging map (Xenium / MERFISH type): shows the zoom-window hint. */
+  public get isImagingMap(): boolean { return !!this.lastRenderCtx?.isXenium; }
+  public readonly imagingMapHint =
+    'Double click for zoom window (right-click or Esc closes it). ' +
+    'Scale sampling: to keep the map fast, at most ~5,000 cells are drawn, a random sample of the cells in view. ' +
+    'Zoomed out you see a thin sample, zooming in adds cells until all cells in view are drawn; the zoom window draws all cells inside it. ' +
+    'Tables, correlations and statistics always use all cells.';
 
   /**
    * The parent's current value -> color mapping (set by its updateHexColors() on every recolor).
@@ -312,11 +323,65 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     }
   }
 
+  /** The main (non-compare) map; the Download menu uses it to export every cell instead of the on-screen sample. */
+  public static mainInstance: HexagonViewComponent | null = null;
+
+  /**
+   * Export helper (Download menu, SVG/PNG): in a CLONE of this map's <svg>, replaces the downsampled Xenium
+   * overview (about 5,000 cells) and the magnifier cells by ALL cells of the dataset, built straight from the
+   * geometry/colour of the full feature list (no per-cell DOM nodes, one string per chunk). Non-Xenium maps
+   * already draw every cell, so the clone is left untouched. Returns the number of cells written.
+   */
+  public fillCloneWithAllCells(clone: SVGSVGElement): number {
+    const ctx = this.lastRenderCtx;
+    const pathGenerator = this.currentPathGenerator;
+    if (!ctx?.isXenium || !pathGenerator || !ctx.fullFeatures?.length) return 0;
+    const base = clone.querySelector('g.base-layer');
+    if (!base) return 0;
+    clone.querySelectorAll('g.detail-layer path').forEach((n) => n.remove());
+    const fillAccessor = this.fillAccessor;
+    const fillOf = (d: CellFeature): string => {
+      if (this.bivariateFill && ctx.selectedView === 'bivariate_overlay') return this.bivariateFill(d);
+      if (fillAccessor) return fillAccessor(d);
+      const value = ctx.leidenCentralityProps.includes(ctx.selectedView)
+        ? ctx.leidenClusterAnnotations?.[String(d.properties.leiden)]?.centrality?.[ctx.selectedView]
+        : d.properties?.[ctx.selectedView];
+      if (ctx.legendType === 'categorical') return ctx.colorScale(String(value));
+      const num = this.toNumber(value);
+      return Number.isFinite(num) ? ctx.continuousColorScale(num) : '#ccc';
+    };
+    // Same highlight rule as updateSelectionHighlight(): selected cell 3px, cluster members 1.4px (black).
+    const currentView = this.selectedView || ctx.selectedView || '';
+    const activeCluster = this.isActiveViewCategorical ? this.activeClusterValue : null;
+    const selectedBarcode = this.selectedCell?.properties?.barcode;
+    const sw3 = `${Math.round(3 * this.strokeScale * 100) / 100}px`;
+    const sw1 = `${Math.round(1.4 * this.strokeScale * 100) / 100}px`;
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const parts: string[] = [];
+    let chunk = '';
+    let n = 0;
+    for (const f of ctx.fullFeatures) {
+      const d = pathGenerator(f);
+      if (!d) continue;
+      let stroke = 'transparent'; let sw = '1px'; let op = 0.8;
+      if (selectedBarcode !== undefined && f.properties?.barcode === selectedBarcode) { stroke = '#000'; sw = sw3; op = 0.85; }
+      else if (activeCluster !== null && this.isSameCluster(f.properties?.[currentView], activeCluster)) { stroke = '#000'; sw = sw1; }
+      chunk += `<path d="${d}" fill="${esc(String(fillOf(f)))}" stroke="${stroke}" stroke-width="${sw}" vector-effect="non-scaling-stroke" style="opacity:${op}"/>`;
+      n++;
+      if (n % 5000 === 0) { parts.push(chunk); chunk = ''; }
+    }
+    parts.push(chunk);
+    base.innerHTML = parts.join('');
+    return n;
+  }
+
   ngOnDestroy(): void {
+    if (HexagonViewComponent.mainInstance === this) HexagonViewComponent.mainInstance = null;
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
     }
     this.legendResizeObserver?.disconnect();
+    this.scaleBarObserver?.disconnect();
   }
 
   /** Removes any existing SVG in this instance's container before a fresh createHexagonPlot(). */
@@ -422,7 +487,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
           this.g.attr('transform', event.transform.toString());
           this.currentTransform = event.transform;
           this.updateScaleBar();
-        });
+        })
+        // Xenium overview: after the camera rests, redraw about MAX_OVERVIEW_CELLS cells of what is in view.
+        .on('end', () => this.scheduleViewportCells());
 
       (svgSel as any).call(zoomBehavior);
       // createHexagonPlot() reuses the existing <svg> via .join() rather than always creating a
@@ -446,24 +513,138 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     if (!this.svg) return;
     const ctx = this.lastRenderCtx;
     const proj = this.currentProjection as any;
-    const sel = this.svg.selectAll<SVGGElement, unknown>('g.scale-bar').data(ctx?.isXenium && proj ? [null] : []);
-    sel.exit().remove();
-    if (!ctx?.isXenium || !proj) return;
-    const pxPerMicron = proj.scale() * this.currentTransform.k;
+    // data units per micron: Xenium/MERFISH from the dataset meta; a Visium-type hexagonal lattice from the 100 um spot pitch
+    let unitsPerMicron: number | null = null;
+    if (ctx && proj) {
+      if (ctx.isXenium) unitsPerMicron = ctx.coordScale ?? 1;
+      else if (ctx.features?.length) {
+        const layout = measureSpotLayout(ctx.features, ctx.coordScale ?? 1);
+        if (layout.kind === 'hex-lattice' && layout.pitch > 0) unitsPerMicron = layout.pitch / 100;
+      }
+    }
+    this.svg.selectAll('g.scale-bar').remove();   // older builds drew the ruler inside the <svg>
+    if (!unitsPerMicron) { this.scaleBarState = null; this.renderScaleBar(); return; }
+    const pxPerMicron = proj.scale() * this.currentTransform.k * unitsPerMicron;
     if (!(pxPerMicron > 0)) return;
     const raw = 200 / pxPerMicron;
     const pow = Math.pow(10, Math.floor(Math.log10(raw)));
     const m = raw / pow;
     const micron = (m >= 5 ? 5 : m >= 2 ? 2 : 1) * pow;
-    const len = micron * pxPerMicron;
-    const g = sel.enter().append('g').attr('class', 'scale-bar').attr('pointer-events', 'none').merge(sel as any);
-    g.attr('transform', 'translate(30,960)');
-    g.selectAll('line').data([null]).join('line')
-      .attr('x1', 0).attr('x2', len).attr('y1', 0).attr('y2', 0)
-      .attr('stroke', '#222').attr('stroke-width', 4).attr('vector-effect', 'non-scaling-stroke');
-    g.selectAll('text').data([null]).join('text')
-      .attr('x', 0).attr('y', -10).attr('font-size', 26).attr('font-weight', 600).attr('fill', '#222')
-      .text(micron >= 1000 ? `${micron / 1000} mm` : `${micron} µm`);
+    this.scaleBarState = { len: micron * pxPerMicron, label: micron >= 1000 ? `${micron / 1000} mm` : `${micron} µm` };
+    this.renderScaleBar();
+  }
+
+  /** Ruler state: bar length in map (viewBox) units and its label; null = no ruler for this dataset. */
+  private scaleBarState: { len: number; label: string } | null = null;
+  private scaleBarObserved: Element | null = null;
+  private scaleBarObserver: ResizeObserver | null = null;
+
+  /**
+   * Draws the ruler as an HTML overlay anchored to the bottom-left corner of the map card (not inside the
+   * <svg>): its position then stays in the visible part of the map whatever the browser zoom, window size or
+   * aspect ratio of the map box, and its text keeps a fixed size. The bar length converts map units to screen
+   * pixels with the size the <svg> is really rendered at (a ResizeObserver redraws it when that changes,
+   * e.g. when the browser page is zoomed).
+   */
+  private renderScaleBar(): void {
+    const wrapper = this.hexbinContainerRef?.nativeElement?.parentElement as HTMLElement | null | undefined;
+    if (!wrapper) return;
+    let box = wrapper.querySelector<HTMLElement>(':scope > .scale-bar-overlay');
+    const svgNode = this.svg?.node() as Element | null | undefined;
+    if (!this.scaleBarState || !svgNode) { box?.remove(); return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'scale-bar-overlay';
+      box.setAttribute('style', 'position:absolute;left:14px;bottom:12px;z-index:3;pointer-events:none;font:600 12px sans-serif;color:#222;' +
+        'background:rgba(255,255,255,0.8);padding:2px 6px;border-radius:4px;');
+      box.innerHTML = '<div class="scale-bar-label"></div><div class="scale-bar-line" style="height:4px;background:#222;margin-top:2px;"></div>';
+      wrapper.appendChild(box);
+    }
+    if (this.scaleBarObserved !== svgNode && typeof ResizeObserver !== 'undefined') {
+      this.scaleBarObserver?.disconnect();
+      this.scaleBarObserver = new ResizeObserver(() => this.renderScaleBar());
+      this.scaleBarObserver.observe(svgNode);
+      this.scaleBarObserved = svgNode;
+    }
+    const rect = svgNode.getBoundingClientRect();
+    const pxPerUnit = Math.min(rect.width, rect.height) / 1000;   // viewBox 1000 x 1000, preserveAspectRatio meet
+    (box.querySelector('.scale-bar-label') as HTMLElement).textContent = this.scaleBarState.label;
+    (box.querySelector('.scale-bar-line') as HTMLElement).style.width = `${Math.max(2, this.scaleBarState.len * pxPerUnit)}px`;
+  }
+
+  /** Cells drawn in the Xenium overview at any zoom level (every cell once the view holds fewer). */
+  private static readonly MAX_OVERVIEW_CELLS = 5000;
+  private viewportTimer: ReturnType<typeof setTimeout> | null = null;
+  /** fullFeatures in a fixed random order: the first n cells of the view in this order are a uniform sample, and zooming in only adds cells. */
+  private shuffledFor: CellFeature[] | null = null;
+  private shuffled: CellFeature[] = [];
+
+  private scheduleViewportCells(): void {
+    if (this.viewportTimer) clearTimeout(this.viewportTimer);
+    this.viewportTimer = setTimeout(() => this.refreshViewportCells(), 120);
+  }
+
+  /** Redraws the overview with up to MAX_OVERVIEW_CELLS random cells of the current view (+10% margin): far out a thin sample, zoomed in all cells. */
+  private refreshViewportCells(): void {
+    const ctx = this.lastRenderCtx;
+    const projection = this.currentProjection;
+    if (!ctx?.isXenium || !projection || !this.baseLayer || !ctx.fullFeatures?.length) return;
+    if (this.shuffledFor !== ctx.fullFeatures) {
+      const arr = ctx.fullFeatures.slice();
+      let seed = 12345;                                          // deterministic Fisher-Yates (same sample every session)
+      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+      for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+      this.shuffled = arr; this.shuffledFor = ctx.fullFeatures;
+    }
+    const t = this.currentTransform;
+    const a = t.invert([0, 0]); const b = t.invert([1000, 1000]);
+    const pa = projection.invert!(a); const pb = projection.invert!(b);
+    if (!pa || !pb) return;
+    const mx = Math.abs(pb[0] - pa[0]) * 0.1; const my = Math.abs(pb[1] - pa[1]) * 0.1;
+    const minX = Math.min(pa[0], pb[0]) - mx; const maxX = Math.max(pa[0], pb[0]) + mx;
+    const minY = Math.min(pa[1], pb[1]) - my; const maxY = Math.max(pa[1], pb[1]) + my;
+    const out: CellFeature[] = [];
+    for (const f of this.shuffled) {
+      const c = (f.properties as any).__centroidData;
+      if (!c || c.length < 2) continue;
+      if (c[0] >= minX && c[0] <= maxX && c[1] >= minY && c[1] <= maxY) {
+        out.push(f);
+        if (out.length >= HexagonViewComponent.MAX_OVERVIEW_CELLS) break;
+      }
+    }
+    this.zone.runOutsideAngular(() => this.drawBaseCells(out));
+  }
+
+  /** The Xenium overview cells (shared by the first render and the viewport redraws). */
+  private drawBaseCells(features: CellFeature[]): void {
+    const ctx = this.lastRenderCtx; const pathGenerator = this.currentPathGenerator;
+    if (!ctx || !pathGenerator) return;
+    const fillAccessor = this.fillAccessor;
+    this.baseLayer
+      .style('cursor', 'pointer')
+      .style('pointer-events', null)
+      .selectAll<SVGPathElement, CellFeature>('path')
+      .data(features, (d: any) => d.properties.barcode)
+      .join('path')
+      .attr('d', (d: CellFeature) => pathGenerator(d) || '')
+      .attr('fill', (d: CellFeature) => {
+        if (this.bivariateFill && ctx.selectedView === 'bivariate_overlay') return this.bivariateFill(d);
+        if (fillAccessor) return fillAccessor(d);
+        const value = ctx.leidenCentralityProps.includes(ctx.selectedView)
+          ? ctx.leidenClusterAnnotations?.[String(d.properties.leiden)]?.centrality?.[ctx.selectedView]
+          : d.properties?.[ctx.selectedView];
+        if (ctx.legendType === 'categorical') return ctx.colorScale(String(value));
+        const num = this.toNumber(value);
+        return Number.isFinite(num) ? ctx.continuousColorScale(num) : '#ccc';
+      })
+      .property('__hlState', null)
+      .attr('vector-effect', 'non-scaling-stroke')
+      .style('opacity', 0.8)
+      .on('mouseover', (event, d) => this.mouseOver(event, d))
+      .on('mousemove', (event) => this.mouseMove(event))
+      .on('mouseleave', (event, d) => this.mouseLeave(event, d))
+      .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d })));
+    this.updateSelectionHighlight();
   }
 
   public renderHexagons(ctx: HexagonRenderContext): void {
@@ -483,11 +664,12 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         },
       );
 
+    if (!this.isCompare) HexagonViewComponent.mainInstance = this;
     this.currentProjection = projection;
     this.updateScaleBar();
     // Spot geometry is rebuilt from centers + the measured spacing of the FULL dataset (the
     // Xenium base layer is downsampled, its spacing would be meaningless).
-    const layout = measureSpotLayout(ownFeatures);
+    const layout = measureSpotLayout(ownFeatures, ctx.coordScale ?? 1);
     this.currentPathGenerator = makeSpotPathGenerator(
       ctx.spotShape, layout, (p) => projection(p) as [number, number] | null, projection.scale(),
     );
@@ -509,6 +691,10 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
     const getFill = (d: CellFeature): string => {
       if (ctx.selectedView === 'bivariate_overlay' && this.bivariateFill) return this.bivariateFill(d);
+      // The parent's current value -> color mapping (normalized, as updateHexColors applies it) beats the raw
+      // ctx scale below: re-rendering (circles/hexagons toggle) with the raw scale painted gene expression /
+      // score maps with un-normalized values (wrong, saturated colors) until the next recolor or zoom.
+      if (this.fillAccessor && ctx.selectedView !== 'bivariate_overlay') return this.fillAccessor(d);
       const value = ctx.leidenCentralityProps.includes(ctx.selectedView)
         ? ctx.leidenClusterAnnotations?.[String(d.properties.leiden)]?.centrality?.[ctx.selectedView]
         : d.properties?.[ctx.selectedView];
@@ -571,6 +757,14 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d })));
     }
     });
+    // Xenium: the loop above just drew ctx.features (the parent's fixed overview subset) at whatever zoom the
+    // camera is at, e.g. after the circles/hexagons toggle, which re-renders but keeps the camera. That is a
+    // different sample and size than the viewport sample a zoom produces, and it stayed until the next zoom
+    // 'end'. Apply the same viewport sampler right away, so the toggle ends in the same state a zoom would.
+    if (ctx.isXenium) {
+      if (this.viewportTimer) { clearTimeout(this.viewportTimer); this.viewportTimer = null; }
+      this.refreshViewportCells();
+    }
     // Note: initDetailWindow/hideDetailWindow/bindDetailWindowInteractions are NOT called here —
     // the original calls them from loadAndRenderData, before renderHexagons, as part of Xenium
     // setup. The parent redirects that same call sequence to this instance's public methods.
@@ -598,7 +792,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     return d3.geoIdentity().scale(k).translate([width / 2 - k * cx, height / 2 - k * cy]);
   }
 
-  private static planarBounds(features: CellFeature[]): [[number, number], [number, number]] {
+  public static planarBounds(features: CellFeature[]): [[number, number], [number, number]] {
     let b = HexagonViewComponent.boundsCache.get(features);
     if (!b) {
       b = d3.geoPath().bounds({ type: 'FeatureCollection', features } as any) as [[number, number], [number, number]];
@@ -865,6 +1059,14 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         event.stopPropagation();
         const [mx, my] = d3.pointer(event, this.svg.node());
         this.setDetailWindow(mx, my);
+      });
+
+      // A single click outside the magnifier closes it (clicks inside keep it open; the click still reaches the map).
+      this.svg.on('click.detail', (event: MouseEvent) => {
+        if (!this.detailVisible || !this.detailScreenPos) return;
+        const [mx, my] = d3.pointer(event, this.svg.node());
+        const half = this.detailSize / 2;
+        if (Math.abs(mx - this.detailScreenPos.x) > half || Math.abs(my - this.detailScreenPos.y) > half) this.clearDetailWindow();
       });
 
       this.svg.on('contextmenu.detail', (event: MouseEvent) => {
