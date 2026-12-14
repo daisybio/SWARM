@@ -137,6 +137,27 @@ export class DownloadMenuComponent {
       g.appendChild(txt(x0 + size + 12 * u, y + (20 + keys.length * 20) * u, 11, content('.legend-hint'), { fill: '#555' }));
       y += size;
     }
+    // Second legend (colour of every outlined category), below the colour legend.
+    const outlineOverlay = document.querySelector<HTMLElement>('#main-map-container .outline-legend-overlay');
+    if (outlineOverlay) {
+      y += pad;
+      g.appendChild(txt(x0, y + 14 * u, 14, clip(outlineOverlay.querySelector('.legend-title')?.textContent?.trim() ?? 'Outline', 90), { 'font-weight': 'bold' }));
+      y += 24 * u;
+      const oItems = Array.from(outlineOverlay.querySelectorAll<HTMLElement>('.legend-category-item'));
+      // Same swatch + label layout as the colour legend; a swatch is the outline's colour.
+      const perCol = 12;
+      const colW = 210 * u;
+      oItems.forEach((el, i) => {
+        const col = Math.floor(i / perCol);
+        const row = i % perCol;
+        const color = getComputedStyle(el.querySelector('.category-color-swatch') as HTMLElement).backgroundColor;
+        const cx = x0 + col * colW;
+        const cy = y + row * 18 * u;
+        g.appendChild(mk('rect', { x: cx, y: cy, width: 12 * u, height: 12 * u, fill: color, stroke: '#888', 'stroke-width': 0.5 * u }));
+        g.appendChild(txt(cx + 18 * u, cy + 11 * u, 12, clip(el.querySelector('.category-label')?.textContent?.trim() ?? '', 28)));
+      });
+      y += Math.min(oItems.length, perCol) * 18 * u;
+    }
     y += pad;
 
     const bg = mk('rect', { x: vb.x, y: vb.y + vb.height, width: vb.width, height: y - (vb.y + vb.height), fill: '#ffffff' });

@@ -197,6 +197,21 @@ def main() -> int:
         if n_ens == 0:
             raise SystemExit(f"var['{args.ensembl_col}'] is entirely empty")
 
+    # The merge step (add_to_adata.py, run with the `python3` on PATH) imports calc_scores,
+    # which pulls in decoupler and liana. Check that before calc_scores.R spends hours,
+    # since a failed merge discards all R output.
+    pre = subprocess.run(
+        ["python3", "-c", "import add_to_adata"],
+        cwd=os.path.join(BACKEND_DIR, "calc_python_scores"), capture_output=True, text=True,
+    )
+    if pre.returncode != 0:
+        last = (pre.stderr or "").strip().splitlines()[-1:] or ["(no stderr)"]
+        raise SystemExit(
+            f"the merge step cannot import with the python3 on PATH: {last[0]}. "
+            "Fix the Python environment before running the R step."
+        )
+    _log("merge-step imports OK")
+
     if args.dry_run:
         _log("dry run — no work dir created, nothing run")
         return 0

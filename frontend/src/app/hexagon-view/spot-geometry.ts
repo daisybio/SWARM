@@ -265,3 +265,210 @@ export function typicalSpotDiameter(shape: SpotShape, layout: SpotLayout): numbe
     default: return 2 * (layout.medianCellRadius ?? 0.5 * layout.pitch);
   }
 }
+
+/** Full-size lattice cell (the Voronoi hexagon of a spot, no gap) path generator for a hexagonal lattice, in projected
+ * coordinates: the unit the group outlines are built from, so neighbouring cells of one group share their edges exactly. */
+export function makeLatticeCellPathGenerator(
+  layout: SpotLayout,
+  project: (p: [number, number]) => [number, number] | null,
+  k: number,
+): (d: CellFeature) => string {
+  const f2 = (v: number) => Math.round(v * 100) / 100;
+  const R = (layout.pitch * k) / Math.sqrt(3);
+  const angle = layout.latticeAngle + Math.PI / 6;
+  const offs: [number, number][] = [];
+  for (let i = 0; i < 6; i++) offs.push([R * Math.cos(angle + (Math.PI / 3) * i), R * Math.sin(angle + (Math.PI / 3) * i)]);
+  return (d: CellFeature) => {
+    const c = spotCenter(d);
+    if (!c) return '';
+    const p = project(c);
+    if (!p) return '';
+    let s = `M${f2(p[0] + offs[0][0])},${f2(p[1] + offs[0][1])}`;
+    for (let i = 1; i < 6; i++) s += `L${f2(p[0] + offs[i][0])},${f2(p[1] + offs[i][1])}`;
+    return s + 'Z';
+  };
+}
+
+/** Half-width of a drawn spot across a cell edge towards its neighbour, in pitch units (hexagon: its apothem; circle: its radius). */
+function drawnHalfWidthPitch(shape: SpotShape): number {
+  return shape === 'hexagon' ? HEX_FILL / 2 : 0.275;
+}
+
+/**
+ * Group-outline geometry for a hexagonal lattice, in projected units (valid at the fitted view; the outline layer sits in
+ * the zoomed group, so it scales with the map). The lattice cell boundary lies in the middle of the white space between two
+ * neighbouring spots. An unselected outline fills the group's own (inner) half of that space: from the boundary in by
+ * `gap` = (1 - f) - 0.5 pitch (f = drawn half-width of a spot, 0.5 the apothem of a lattice cell), i.e. up to where the
+ * group's own spots begin. A selected outline keeps the boundary as its outer edge and reaches `reachIn` into the group.
+ */
+export function outlineGeometry(
+  shape: SpotShape,
+  layout: SpotLayout,
+  k: number,
+): { gap: number; reachIn: number } {
+  const pitchPx = layout.pitch * k;
+  return { gap: ((1 - drawnHalfWidthPitch(shape)) - 0.5) * pitchPx, reachIn: Math.max(0.3 * pitchPx, 3) };
+}
+
+/** A boundary edge of a group of lattice cells: endpoints and the unit normal pointing out of the group. */
+export type BoundaryEdge = [x1: number, y1: number, x2: number, y2: number, nx: number, ny: number];
+
+/**
+ * Boundary of a group of lattice cells: the cell edges that have no neighbouring cell of the same group, in projected units.
+ * `centres` are the projected spot centres of the group; the six neighbours of a cell lie at `pitchPx` in directions
+ * latticeAngle + j*60deg, and the edge facing direction j joins the cell's vertices j-1 and j (vertices at
+ * latticeAngle + 30deg + m*60deg, circumradius pitchPx/sqrt(3)) -- the same convention as makeLatticeCellPathGenerator, so
+ * these edges lie exactly on the cells' outlines.
+ */
+export function latticeBoundaryEdges(
+  centres: [number, number][],
+  pitchPx: number,
+  latticeAngle: number,
+): BoundaryEdge[] {
+  const cellSize = pitchPx / 2;
+  const key = (x: number, y: number) => `${Math.round(x / cellSize)},${Math.round(y / cellSize)}`;
+  const buckets = new Map<string, [number, number][]>();
+  for (const c of centres) {
+    const kk = key(c[0], c[1]);
+    const arr = buckets.get(kk);
+    if (arr) arr.push(c); else buckets.set(kk, [c]);
+  }
+  const has = (x: number, y: number): boolean => {
+    const bx = Math.round(x / cellSize), by = Math.round(y / cellSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        const arr = buckets.get(`${bx + dx},${by + dy}`);
+        if (!arr) continue;
+        for (const c of arr) if (Math.hypot(c[0] - x, c[1] - y) < 0.35 * pitchPx) return true;
+      }
+    }
+    return false;
+  };
+  const R = pitchPx / Math.sqrt(3);
+  const a0 = latticeAngle + Math.PI / 6;
+  const edges: BoundaryEdge[] = [];
+  for (const [x, y] of centres) {
+    for (let j = 0; j < 6; j++) {
+      const th = latticeAngle + (Math.PI / 3) * j;
+      if (has(x + pitchPx * Math.cos(th), y + pitchPx * Math.sin(th))) continue;
+      const m1 = a0 + (Math.PI / 3) * (j - 1), m2 = a0 + (Math.PI / 3) * j;
+      edges.push([x + R * Math.cos(m1), y + R * Math.sin(m1), x + R * Math.cos(m2), y + R * Math.sin(m2), Math.cos(th), Math.sin(th)]);
+    }
+  }
+  return edges;
+}
+
+/** A closed boundary loop of a group of lattice cells: its vertices with the outward normals of the two edges meeting there. */
+export type BoundaryLoop = { x: number; y: number; n1: [number, number]; n2: [number, number] }[];
+
+/**
+ * The closed boundary loops of a group of lattice cells (outer boundary of each part, and of each hole), from its boundary
+ * edges. Real spot centres are jittered (often rounded), so neighbouring cells' shared vertices differ slightly: a vertex is
+ * identified by proximity (distinct lattice vertices are at least 0.5 pitch apart) rather than by exact position. On a
+ * hexagonal lattice every vertex of a boundary has exactly two boundary edges, so the loops are unambiguous.
+ */
+export function latticeBoundaryLoops(edges: BoundaryEdge[], pitchPx: number): BoundaryLoop[] {
+  const bucket = pitchPx / 4;
+  const known = new Map<string, { id: number; x: number; y: number }[]>();
+  let nextId = 0;
+  const vid = (x: number, y: number): number => {
+    const bx = Math.round(x / bucket), by = Math.round(y / bucket);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (const v of known.get(`${bx + dx},${by + dy}`) ?? []) if (Math.hypot(v.x - x, v.y - y) < 0.2 * pitchPx) return v.id;
+      }
+    }
+    const v = { id: nextId++, x, y };
+    const kk = `${bx},${by}`;
+    const arr = known.get(kk);
+    if (arr) arr.push(v); else known.set(kk, [v]);
+    return v.id;
+  };
+  const ends = edges.map((e) => [vid(e[0], e[1]), vid(e[2], e[3])] as [number, number]);
+  const at = new Map<number, number[]>();
+  ends.forEach((pair, i) => {
+    for (const id of pair) {
+      const arr = at.get(id);
+      if (arr) arr.push(i); else at.set(id, [i]);
+    }
+  });
+  const used = new Array(edges.length).fill(false);
+  const loops: BoundaryLoop[] = [];
+  for (let start = 0; start < edges.length; start++) {
+    if (used[start]) continue;
+    const verts: BoundaryLoop = [];
+    let cur = start;
+    let fromFirst = true; // leave `cur` through its second endpoint
+    for (let guard = 0; guard <= edges.length; guard++) {
+      used[cur] = true;
+      const e = edges[cur];
+      const x: number = fromFirst ? e[2] : e[0];
+      const y: number = fromFirst ? e[3] : e[1];
+      const id: number = fromFirst ? ends[cur][1] : ends[cur][0];
+      const next: number | undefined = (at.get(id) ?? []).find((i) => i !== cur && !used[i]);
+      const nn = next === undefined ? edges[start] : edges[next];
+      verts.push({ x, y, n1: [e[4], e[5]], n2: [nn[4], nn[5]] });
+      if (next === undefined) break;
+      fromFirst = ends[next][0] === id;
+      cur = next;
+    }
+    loops.push(verts);
+  }
+  return loops;
+}
+
+/**
+ * SVG path (fill with fill-rule evenodd) of the ring of one boundary loop: the region between the loop pushed `outward` away
+ * from the group and pushed `inward` into it (either may be 0). Pushing is a mitre offset; on a hexagonal lattice every
+ * corner turns by 60 deg, so it is exact for offsets below about half a cell. Plain polygon fills: no seams between cells
+ * (stroking or clipping cell by cell leaves hairlines).
+ */
+export function loopRingPath(loop: BoundaryLoop, outward: number, inward: number): string {
+  const f2 = (v: number) => (Math.round(v * 100) / 100).toString();
+  const poly = (dist: number, sign: number) => loop.map((v, i) => {
+    const d = 1 + v.n1[0] * v.n2[0] + v.n1[1] * v.n2[1];
+    const k = d > 1e-6 ? sign * dist / d : 0;
+    return `${i ? 'L' : 'M'}${f2(v.x + (v.n1[0] + v.n2[0]) * k)},${f2(v.y + (v.n1[1] + v.n2[1]) * k)}`;
+  }).join('') + 'Z';
+  return poly(outward, 1) + poly(inward, -1);
+}
+
+/** Distance from point (px, py) to segment (x1, y1)-(x2, y2). */
+export function distToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+/**
+ * Distance from (px, py) to the union of lattice cells centred at `centres` (0 inside), or Infinity beyond `maxDist`.
+ * Only cells whose centre is within circumradius + maxDist are examined.
+ */
+export function distToLatticeUnion(
+  px: number, py: number,
+  centres: [number, number][],
+  pitchPx: number, latticeAngle: number, maxDist: number,
+): number {
+  const R = pitchPx / Math.sqrt(3);
+  const reach = R + maxDist;
+  const a0 = latticeAngle + Math.PI / 6;
+  const vx: number[] = [], vy: number[] = [];
+  for (let m = 0; m < 6; m++) { vx.push(R * Math.cos(a0 + (Math.PI / 3) * m)); vy.push(R * Math.sin(a0 + (Math.PI / 3) * m)); }
+  let best = Infinity;
+  for (const [cx, cy] of centres) {
+    if (Math.abs(px - cx) > reach || Math.abs(py - cy) > reach) continue;
+    // inside the convex hexagon (all cross products of one sign)?
+    let pos = 0, neg = 0, d = Infinity;
+    for (let m = 0; m < 6; m++) {
+      const m2 = (m + 1) % 6;
+      const ax = cx + vx[m], ay = cy + vy[m], bx = cx + vx[m2], by = cy + vy[m2];
+      const cr = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+      if (cr > 0) pos++; else neg++;
+      d = Math.min(d, distToSegment(px, py, ax, ay, bx, by));
+    }
+    if (pos === 0 || neg === 0) return 0;
+    if (d < best) best = d;
+  }
+  return best <= maxDist ? best : Infinity;
+}

@@ -136,6 +136,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--adata", required=True, help="Path to the .h5ad to update.")
     parser.add_argument("--out", default=None, help="Where to write. Defaults to updating --adata in place.")
+    parser.add_argument(
+        "--keys",
+        nargs="+",
+        default=None,
+        help="obsm score tables to process instead of the auto-detected *_genie3 / *_sponge ones, e.g. "
+        "pathway_activity_score_mlm tf_activity_score_ulm ligand_receptor_cosine_similarity. The result is stored as "
+        "uns['<key>_moranI'] / uns['<key>_gearyC'], which GET /api/autocorrelation/{dataset}/{key} serves to the score tables.",
+    )
     parser.add_argument("--force", action="store_true", help="Recompute even where results already exist.")
     parser.add_argument("--backup", action="store_true", help="Copy the input to <name>.pre-backfill.h5ad before overwriting in place.")
     parser.add_argument("--dry-run", action="store_true", help="Report what is missing and would be computed, then exit without writing.")
@@ -152,7 +160,13 @@ def main() -> int:
     adata = sc.read_h5ad(args.adata)
     _log(f"loaded {adata.n_obs} obs x {adata.n_vars} vars in {_fmt(time.time() - t0)}")
 
-    keys = find_regulatory_keys(adata)
+    if args.keys:
+        missing = [k for k in args.keys if k not in adata.obsm]
+        if missing:
+            raise SystemExit(f"not in obsm: {missing}")
+        keys = list(args.keys)
+    else:
+        keys = find_regulatory_keys(adata)
     if not keys:
         _log("no *_genie3 / *_sponge regulatory score matrices found in obsm, nothing to do")
         return 0

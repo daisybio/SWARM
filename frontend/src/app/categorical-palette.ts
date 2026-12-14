@@ -461,6 +461,15 @@ export function homeCategoryColor(label: unknown, base: readonly string[]): stri
 }
 
 /**
+ * Labels whose color is set by hand instead of by the hash, keyed by `canonicalLabelKey`. The hashed color of a label
+ * can be unfortunate (too loud); listing it here replaces just that one color, everywhere (any column, any dataset), and
+ * leaves every other label's color alone. Pick colors that are not in the pool, so no other label shares them.
+ */
+const PINNED_COLORS: Record<string, string> = {
+  'myeloid cell': '#78b47f', // was a neon green
+};
+
+/**
  * Colors for a set of category labels that are the same for the same label everywhere (any
  * column, any dataset, any session, any input order), with spelling variants unified by
  * `canonicalLabelKey`. Colors never repeat inside one call except for labels with the same key.
@@ -483,7 +492,7 @@ export function globalCategoryColors(labels: readonly string[], base: readonly s
     // More distinct keys than pool colors (> 256): repeat deterministically.
     if (slot < 0) slot = fnv1a(key, HASH_SEED) % pool.length;
     taken.add(slot);
-    byKey.set(key, pool[slot]);
+    byKey.set(key, PINNED_COLORS[key] ?? pool[slot]);
   }
   return labels.map((l) => byKey.get(canonicalLabelKey(l)) ?? '#888888');
 }

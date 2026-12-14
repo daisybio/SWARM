@@ -8,22 +8,31 @@ import { MatTableModule } from '@angular/material/table';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatCardModule } from '@angular/material/card';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Subject } from 'rxjs';
-import { takeUntil } from 'rxjs/operators';
+import { Subject, forkJoin, of } from 'rxjs';
+import { catchError, map, takeUntil } from 'rxjs/operators';
 import { DatasetService } from '../datasets.service';
 
+/** A dataset this session can still load (GET /api/unregistered_datasets) */
 interface UnregisteredDataset {
   dataset_id: string;
   alias: string;
   dataset_type: string;
-  created_at: string;
-  config_path: string;
-  adata_path: string;
+  created_at: string | null;
   adata_exists: boolean;
   status: 'ready' | 'missing_files';
   missing_files?: string | null;
   is_complete?: boolean;
+  /** builtin: a folder in backend/data/; upload: an upload of this session; shared: placed in uploads/ by hand */
+  kind?: 'builtin' | 'upload' | 'shared';
+  /** Listed in DEFAULT_DATASETS: ticked when the dialog opens */
+  default?: boolean;
 }
+
+const KIND_LABELS: Record<string, string> = {
+  builtin: 'Built-in',
+  upload: 'Your upload',
+  shared: 'Shared',
+};
 
 @Component({
   selector: 'app-unregistered-datasets-dialog',
@@ -45,12 +54,14 @@ interface UnregisteredDataset {
 export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
   datasets: UnregisteredDataset[] = [];
   isLoading = true;
+  /** The ticked datasets are being loaded into the session */
+  isRegistering = false;
   selectedDatasets = new Set<string>();
   actionInProgress = new Set<string>();
   private initialDatasetCount = 0; // Track initial count
   private destroy$ = new Subject<void>();
 
-  displayedColumns: string[] = ['checkbox', 'alias', 'dataset_type', 'created_at', 'status', 'actions'];
+  displayedColumns: string[] = ['checkbox', 'alias', 'kind', 'dataset_type', 'created_at', 'status', 'actions'];
 
   constructor(
     private datasetService: DatasetService,
@@ -74,10 +85,14 @@ export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
         next: (response) => {
           this.datasets = response.datasets || [];
           this.initialDatasetCount = this.datasets.length;
+          // The default datasets (DEFAULT_DATASETS) are ticked, so one click loads them
+          this.datasets
+            .filter(d => d.default && d.is_complete)
+            .forEach(d => this.selectedDatasets.add(d.dataset_id));
           this.isLoading = false;
         },
         error: (error) => {
-          console.error('Failed to load unregistered datasets:', error);
+          console.error('Failed to load the datasets to choose from:', error);
           this.isLoading = false;
           this.datasets = [];
         }
@@ -115,9 +130,26 @@ export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
     return selectableDatasets.length > 0 && this.selectedDatasets.size === selectableDatasets.length;
   }
 
+  kindLabel(dataset: UnregisteredDataset): string {
+    return KIND_LABELS[dataset.kind ?? ''] ?? '';
+  }
+
+  /** Only this session's own uploads can be deleted; built-in and shared folders belong to the server */
+  canDelete(dataset: UnregisteredDataset): boolean {
+    return dataset.kind === 'upload';
+  }
+
+  hasUploads(): boolean {
+    return this.datasets.some(d => this.canDelete(d));
+  }
+
+  selectedUploads(): UnregisteredDataset[] {
+    return this.datasets.filter(d => this.selectedDatasets.has(d.dataset_id) && this.canDelete(d));
+  }
+
   registerDataset(dataset: UnregisteredDataset): void {
     if (!dataset.is_complete) {
-      alert(`Cannot register: Dataset is incomplete.\n\nMissing files:\n${dataset.missing_files || 'Unknown'}\n\nPlease ensure all required output files are present.`);
+      alert(`Cannot load: Dataset is incomplete.\n\nMissing files:\n${dataset.missing_files || 'Unknown'}\n\nPlease ensure all required output files are present.`);
       return;
     }
 
@@ -126,22 +158,22 @@ export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (response) => {
-          console.log('✓ Dataset registered:', response);
+          console.log('✓ Dataset loaded:', response);
           // Remove from list
           this.datasets = this.datasets.filter(d => d.dataset_id !== dataset.dataset_id);
           this.selectedDatasets.delete(dataset.dataset_id);
           this.actionInProgress.delete(dataset.dataset_id);
         },
         error: (error) => {
-          console.error('Failed to register dataset:', error);
-          alert(`Error: ${error.error?.detail || 'Failed to register dataset'}`);
+          console.error('Failed to load dataset:', error);
+          alert(`Error: ${error.error?.detail || 'Failed to load dataset'}`);
           this.actionInProgress.delete(dataset.dataset_id);
         }
       });
   }
 
-  deleteDataset(dataset: UnregisteredDataset): void {
-    if (!confirm(`Delete dataset "${dataset.alias}" and its files?`)) {
+  deleteDataset(dataset: UnregisteredDataset, askFirst = true): void {
+    if (askFirst && !confirm(`Delete dataset "${dataset.alias}" and its files?`)) {
       return;
     }
 
@@ -164,50 +196,51 @@ export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
       });
   }
 
+  /** Loads the ticked datasets, then closes the dialog (it stays open on any that failed) */
   registerSelectedDatasets(): void {
-    if (this.selectedDatasets.size === 0) {
-      alert('Please select at least one dataset to register');
+    const chosen = this.datasets.filter(d => this.selectedDatasets.has(d.dataset_id) && d.is_complete);
+    if (chosen.length === 0) {
+      alert('Please select at least one dataset to load');
       return;
     }
 
-    const selectedArray = Array.from(this.selectedDatasets);
-    let completedCount = 0;
+    this.isRegistering = true;
+    chosen.forEach(d => this.actionInProgress.add(d.dataset_id));
+    forkJoin(chosen.map(d =>
+      this.datasetService.registerDataset(d.dataset_id).pipe(
+        map((): string | null => null),
+        catchError(error => of(`${d.alias}: ${error.error?.detail || 'could not be loaded'}`)),
+      )
+    ))
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(errors => {
+        const loaded = new Set(chosen.filter((_, i) => errors[i] === null).map(d => d.dataset_id));
+        this.datasets = this.datasets.filter(d => !loaded.has(d.dataset_id));
+        loaded.forEach(id => this.selectedDatasets.delete(id));
+        chosen.forEach(d => this.actionInProgress.delete(d.dataset_id));
+        this.isRegistering = false;
 
-    selectedArray.forEach(datasetId => {
-      const dataset = this.datasets.find(d => d.dataset_id === datasetId);
-      if (dataset) {
-        this.registerDataset(dataset);
-        // Count completion
-        this.actionInProgress.add(datasetId);
-      }
-
-      // Check if all completed
-      setTimeout(() => {
-        completedCount++;
-        if (completedCount === selectedArray.length) {
-          console.log('All registrations completed');
+        const failed = errors.filter(e => e !== null);
+        if (failed.length > 0) {
+          alert(`Could not load:\n${failed.join('\n')}`);
+          return;
         }
-      }, 100);
-    });
+        this.close();
+      });
   }
 
   deleteSelectedDatasets(): void {
-    if (this.selectedDatasets.size === 0) {
-      alert('Please select at least one dataset to delete');
+    const uploads = this.selectedUploads();
+    if (uploads.length === 0) {
+      alert('Please select at least one of your uploads to delete');
       return;
     }
 
-    if (!confirm(`Delete ${this.selectedDatasets.size} dataset(s) and their files?`)) {
+    if (!confirm(`Delete ${uploads.length} upload(s) and their files?`)) {
       return;
     }
 
-    const selectedArray = Array.from(this.selectedDatasets);
-    selectedArray.forEach(datasetId => {
-      const dataset = this.datasets.find(d => d.dataset_id === datasetId);
-      if (dataset) {
-        this.deleteDataset(dataset);
-      }
-    });
+    uploads.forEach(dataset => this.deleteDataset(dataset, false));
   }
 
   close(): void {
@@ -221,7 +254,7 @@ export class UnregisteredDatasetsDialogComponent implements OnInit, OnDestroy {
 
   getStatusTooltip(dataset: UnregisteredDataset): string {
     if (dataset.is_complete) {
-      return 'All required files present. Ready to register.';
+      return 'All required files present. Ready to load.';
     }
     return `Incomplete: Missing ${dataset.missing_files || 'required files'}`;
   }

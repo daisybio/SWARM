@@ -3,24 +3,37 @@ name: Build and push Docker images
 on:
   push:
     branches: [main]
+    # A pushed git tag builds both images under the tag's name (git tag legacy-upload ->
+    # ghcr.io/<owner>/swarm-backend:legacy-upload), so a tagged state stays pullable after :latest moves on
+    tags: ['*']
   workflow_dispatch:   # allow manual trigger from the GitHub UI (builds both images)
 
 jobs:
-  # Only build the images a push touches: a frontend change doesn't rebuild the backend and vice versa
+  # Only build the images a push touches: a frontend change doesn't rebuild the backend and vice versa.
+  # A tag or a manual run builds both.
   changes:
     name: Find changed images
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
-      backend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.backend == 'true' }}
-      frontend: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.frontend == 'true' }}
+      backend: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || steps.filter.outputs.backend == 'true' }}
+      frontend: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || steps.filter.outputs.frontend == 'true' }}
+      owner: ${{ steps.owner.outputs.name }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Images go to the registry namespace of the account the workflow runs in (daisybio, or the
+      # owner of a fork such as strasserle/swarm, whose token cannot write daisybio's images).
+      # Image names must be lower case.
+      - name: Image owner
+        id: owner
+        run: echo "name=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
       - name: Check changed paths
         id: filter
+        if: github.ref_type != 'tag'
         uses: dorny/paths-filter@v3
         with:
           filters: |
@@ -28,7 +41,6 @@ jobs:
               - 'backend/**'
               - 'Dockerfile.backend'
               - 'docker_environment.yml'
-              - 'tangram.yml'
               - '.dockerignore'
             frontend:
               - 'frontend/**'
@@ -66,10 +78,10 @@ jobs:
           context: .
           file: Dockerfile.backend
           push: true
-          tags: ghcr.io/daisybio/swarm-backend:latest
+          tags: ghcr.io/${{ needs.changes.outputs.owner }}/swarm-backend:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
           provenance: false   # plain image as before, no attestation manifest
-          cache-from: type=registry,ref=ghcr.io/daisybio/swarm-backend:buildcache
-          cache-to: type=registry,ref=ghcr.io/daisybio/swarm-backend:buildcache,mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ needs.changes.outputs.owner }}/swarm-backend:buildcache
+          cache-to: type=registry,ref=ghcr.io/${{ needs.changes.outputs.owner }}/swarm-backend:buildcache,mode=max
 
   build-frontend:
     name: Build & push frontend image
@@ -99,7 +111,7 @@ jobs:
           context: .
           file: Dockerfile.frontend
           push: true
-          tags: ghcr.io/daisybio/swarm-frontend:latest
+          tags: ghcr.io/${{ needs.changes.outputs.owner }}/swarm-frontend:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
           provenance: false   # plain image as before, no attestation manifest
-          cache-from: type=registry,ref=ghcr.io/daisybio/swarm-frontend:buildcache
-          cache-to: type=registry,ref=ghcr.io/daisybio/swarm-frontend:buildcache,mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ needs.changes.outputs.owner }}/swarm-frontend:buildcache
+          cache-to: type=registry,ref=ghcr.io/${{ needs.changes.outputs.owner }}/swarm-frontend:buildcache,mode=max

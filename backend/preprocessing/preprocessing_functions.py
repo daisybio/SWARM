@@ -28,8 +28,29 @@ def small_filtering(adata, data_type, dataset):
     sc.pp.filter_cells(adata, min_counts=counts_threshold)
 
 
+def add_depth_columns(adata):
+    """Store the per-observation library size (n_counts) and detected genes (n_genes) in obs.
+
+    Must run BEFORE normalisation: after CP10k + log1p every row sums to the same value, so the sequencing depth
+    is gone. The Spatial Correlation tab uses these columns for "Adjust for sequencing depth"
+    (swarm/backend/scripts/backfill_depth_columns.py writes the same columns into already-served objects).
+    Skipped (with a message) when X does not hold integer counts.
+    """
+    import numpy as np
+    import scipy.sparse as sp
+    X = adata.X
+    sample = X.data[:100000] if sp.issparse(X) else np.asarray(X).ravel()[:100000]
+    if sample.size == 0 or not np.allclose(sample, np.round(sample)):
+        print("add_depth_columns: X does not hold integer counts - n_counts / n_genes not written")
+        return adata
+    adata.obs["n_counts"] = np.asarray(X.sum(axis=1)).ravel().astype("float64")
+    adata.obs["n_genes"] = (np.asarray((X > 0).sum(axis=1)).ravel()).astype("int64")
+    return adata
+
+
 def normalize(adata, dataset):
     # TODO: normalize differently for Xenium
+    add_depth_columns(adata)  # before normalisation: the library size is lost afterwards
     if dataset == "visium":
         sc.pp.normalize_total(adata, target_sum=1e4, inplace=True) # Normalize counts per cell
         sc.pp.log1p(adata) # Logarithmize
@@ -52,7 +73,7 @@ def clean_qc_columns(adata):
         'n_genes_by_counts', 'log1p_n_genes_by_counts', 'total_counts',
         'log1p_total_counts', 'pct_counts_in_top_20_genes', 'total_counts_mt',
         'log1p_total_counts_mt', 'pct_counts_mt', 'outlier', 'mt_outlier'
-    ]
+    ]  # n_counts / n_genes (add_depth_columns) are kept on purpose: depth covariates of the correlation tab
     adata.obs.drop(columns=obs_cols_to_remove, inplace=True, errors="ignore")
 
     # Columns to remove from var

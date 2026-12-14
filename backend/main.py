@@ -7,7 +7,6 @@ import subprocess
 import time
 import traceback
 from dataset_management import DatasetRegistry
-from dataset_structure import Params, DatasetFactory
 from grn_utils import GrnEvaluationUtils
 from contextlib import asynccontextmanager
 from enum import Enum
@@ -20,16 +19,10 @@ import numpy as np
 import pandas as pd
 import scanpy as sc
 import uvicorn
-from app import calculate_scores_helper
 import geojson_cache
 import spatial_correlation
-from models import (
-    UploadRequest,
-    UploadResponse,
-    OutputFiles,
-    FilesInput,
-    DatasetType,
-)
+import group_contrast
+import pipeline_upload
 
 # merit
 import re
@@ -112,44 +105,12 @@ ALLOWED_ORIGINS = [
     if o.strip()
 ]
 
-# Optional maximum file size in megabytes (None disables size check).
-# Adjust to your needs; set to e.g. 500 for 500 MB or leave as None.
-MAX_FILE_MB: Optional[int] = 5000
-
-# How many analysis pipelines may run at once.
-#
-# Without a cap, every concurrent upload starts its own chain of Python/R subprocesses
-# immediately. `asyncio.to_thread` uses the default executor, which allows up to
-# min(32, cpu_count + 4) threads, so ~32 pipelines could be in flight — each spawning
-# subprocesses that, before the thread pinning added in Dockerfile.backend, each sized their
-# BLAS pool to the whole host. Even with BLAS pinned, the memory cost alone is prohibitive:
-# each stage holds a full AnnData in memory (a multiome adata here is ~1.5 GB), so a handful
-# of simultaneous multiome uploads can exhaust RAM and get something OOM-killed — and the
-# OOM killer picks by size, so it tends to kill a legitimate large job rather than the
-# request that caused the pile-up.
-#
-# The FastAPI event loop shares the machine with these subprocesses, so an unbounded pile-up
-# does not just slow uploads down: /api/datasets, /api/geojson and session creation become
-# unresponsive for users who are not running anything at all. Bounding concurrency converts
-# "the whole site degrades" into "your job waits its turn", which is both fairer and far
-# easier to explain to a user.
-#
-# 2 is deliberately conservative: pipeline stages are already internally parallel, so a
-# couple of concurrent jobs is usually enough to keep the machine busy. Raise it via
-# SWARM_MAX_CONCURRENT_PIPELINES once you know your host's RAM headroom.
-MAX_CONCURRENT_PIPELINES = max(1, int(os.getenv("SWARM_MAX_CONCURRENT_PIPELINES", "2")))
-
-# Created lazily: instantiating an asyncio primitive at import time can bind it to the wrong
-# event loop (uvicorn creates its own), which would make it silently ineffective.
-_pipeline_semaphore: Optional[asyncio.Semaphore] = None
-
-
-def get_pipeline_semaphore() -> asyncio.Semaphore:
-    """Return the process-wide pipeline gate, creating it on first use."""
-    global _pipeline_semaphore
-    if _pipeline_semaphore is None:
-        _pipeline_semaphore = asyncio.Semaphore(MAX_CONCURRENT_PIPELINES)
-    return _pipeline_semaphore
+# Uploads of pipeline results (/api/upload_pipeline_results). The request as sent may be at most
+# MAX_UPLOAD_MB (nginx.conf's client_max_body_size caps it before it gets here), an archive may unpack
+# to at most MAX_UNPACKED_MB, and an upload or archive may hold at most MAX_UPLOAD_FILES files.
+MAX_UPLOAD_MB = int(os.getenv("SWARM_MAX_UPLOAD_MB", "5000"))
+MAX_UNPACKED_MB = int(os.getenv("SWARM_MAX_UNPACKED_MB", "20000"))
+MAX_UPLOAD_FILES = int(os.getenv("SWARM_MAX_UPLOAD_FILES", "20000"))
 
 # TTL cache for per-(dataset,gene) expression min/max stats.
 # Key: (dataset_id, normalized_gene)
@@ -169,6 +130,8 @@ class SessionData(BaseModel):
     sponge_network_path: str | None = None
     current_dataset_id: str | None = None
     created_at: datetime = None
+    # The built-in datasets this session loaded in the dataset dialog (dataset registry on)
+    builtin_datasets: list[str] = []
 
     def __init__(self, **data: Any):
         super().__init__(**data)
@@ -211,6 +174,21 @@ class BasicVerifier(SessionVerifier[UUID, SessionData]):
         """If the session exists, it is valid"""
         return True
 
+    async def __call__(self, request: Request) -> SessionData:
+        """SessionVerifier.__call__, except that a session a backend restart dropped is restored under
+        its id instead of refused (see _read_or_restore_session). The cookie dependency runs first and
+        passes on only an id this server signed within the cookie's max_age, so no other id gets here."""
+        try:
+            session_id = request.state.session_ids[self.identifier]
+        except (AttributeError, KeyError):  # the route lacks dependencies=[Depends(cookie)]
+            raise HTTPException(status_code=500, detail="internal failure of session verification")
+        if not isinstance(session_id, UUID):  # a FrontendError: no cookie, or a bad signature
+            raise self.auth_http_exception
+        session_data = await _read_or_restore_session(session_id)
+        if not self.verify_session(session_data):
+            raise self.auth_http_exception
+        return session_data
+
 
 # Simple models for path parameters used in specific endpoints
 class AnnDataPath(BaseModel):
@@ -232,9 +210,22 @@ dataset_registry: Optional[DatasetRegistry] = None
 
 # =============================================================================
 # Built-in Default Datasets List
-# Edit this single list to configure which default datasets SWARM loads.
-# Paths, scores, and metadata are automatically inferred from the dataset directory and its config.json.
+# The default built-in datasets, one folder in data/ each. A swarm_nextflow result folder
+# (<outdir>/swarm_outputs/<sample>_<stage>/) is a built-in dataset as it is: move it into data/ and
+# add {"dir": "data/<folder>"} here. Its id is then builtin_<folder>; alias, description and organism
+# come from its config (config.json, or the pipeline's job_<sample>_<stage>_config.json), and paths,
+# scores and metadata are inferred from the folder and its config. An entry may override alias,
+# description and organism, or name the config ("config_file").
+# An "id" must start with builtin_ (/api/geojson tells built-in from uploaded datasets by it).
+#
+# Dataset registry (SWARM_REGISTRY, on by default): every folder in data/ with a config is a
+# built-in dataset, and each session chooses in a dialog which datasets to load; the datasets of
+# this list are ticked there. SWARM_REGISTRY=false (the default of launch.sh, for development):
+# only this list and the data/ folders named in SWARM_DEV_DATASETS are loaded, and every session
+# gets them without being asked.
 # =============================================================================
+DATASET_REGISTRY = os.environ.get("SWARM_REGISTRY", "true").strip().lower() not in ("0", "false", "no", "off")
+
 DEFAULT_DATASETS = [
     {
         "id": "builtin_main",
@@ -267,8 +258,14 @@ DEFAULT_DATASETS = [
         "geojson_file": "hexagons.geojson",
         "description": "Human Heart Cell Atlas (Multiome - Tangram Projected Expression & ChromVAR)",
         "organism": "human",
-    }
+    },
+    {"dir": "data/brca_visium_m5"},
+    {"dir": "data/brca_visium_m8"},
+    {"dir": "data/brca_visium_m11"},
 ]
+# An entry's id defaults to builtin_<folder>
+for _entry in DEFAULT_DATASETS:
+    _entry.setdefault("id", f"builtin_{Path(_entry['dir']).name}")
 
 # Lifespan event handler
 @asynccontextmanager
@@ -279,12 +276,27 @@ async def lifespan(app: FastAPI):
         dataset_registry = DatasetRegistry()
 
     base_path = Path(__file__).parent  # backend/ directory
+    # Uploads still being unpacked when the server last stopped
+    pipeline_upload.clear_staging(BASE_UPLOAD_DIR)
 
-    for ds_conf in DEFAULT_DATASETS:
+    # The datasets of DEFAULT_DATASETS; with the registry off (development) also the data/ folders
+    # named in SWARM_DEV_DATASETS (launch.sh links them)
+    entries = list(DEFAULT_DATASETS)
+    if not DATASET_REGISTRY:
+        listed = {(base_path / entry["dir"]).resolve() for entry in entries}
+        for name in os.environ.get("SWARM_DEV_DATASETS", "").split():
+            if (base_path / "data" / name).resolve() not in listed:
+                entries.append({"dir": f"data/{name}", "id": f"builtin_{name}"})
+
+    for ds_conf in entries:
         dataset_id = ds_conf["id"]
-        alias = ds_conf["alias"]
+        if not dataset_id.startswith("builtin_"):
+            print(f"✗ Default dataset id {dataset_id} does not start with builtin_; skipped")
+            continue
+        # Alias, description and organism come from the dataset's config unless the entry sets them
+        alias = ds_conf.get("alias")
         ds_dir = base_path / ds_conf.get("dir", "data")
-        description = ds_conf.get("description", "")
+        description = ds_conf.get("description")
         organism = ds_conf.get("organism")
 
         if not ds_dir.exists():
@@ -346,7 +358,7 @@ async def lifespan(app: FastAPI):
                 },
                 base_dir=ds_dir,
                 dataset_id=dataset_id,
-                alias=alias,
+                alias=alias or ds_dir.name,
                 description=description,
                 organism=organism,
             )
@@ -354,11 +366,12 @@ async def lifespan(app: FastAPI):
         else:
             print(f"✗ Builtin adata not found for {dataset_id} at {ds_adata}")
 
-    # Every other folder in data/ with a config is a builtin dataset too (e.g. copied pipeline
-    # results), registered as builtin_<folder> under the config's alias
+    # With the registry on, every other folder in data/ with a config is a builtin dataset too
+    # (e.g. copied pipeline results), registered as builtin_<folder> under the config's alias
     data_dir = base_path / "data"
     listed_dirs = {(base_path / ds_conf.get("dir", "data")).resolve() for ds_conf in DEFAULT_DATASETS}
-    for ds_dir in sorted(data_dir.iterdir()) if data_dir.is_dir() else []:
+    scanned_dirs = sorted(data_dir.iterdir()) if DATASET_REGISTRY and data_dir.is_dir() else []
+    for ds_dir in scanned_dirs:
         if not ds_dir.is_dir() or ds_dir.resolve() in listed_dirs:
             continue
         config_files = [ds_dir / "config.json"] if (ds_dir / "config.json").exists() else sorted(ds_dir.glob("job_*_config.json"))
@@ -407,15 +420,26 @@ cookie.cookie_params.samesite = cookie_params.samesite.value  # type: ignore[ass
 backend = InMemoryBackend[UUID, SessionData]()
 
 
+# Sessions ended with /delete_session: never restored. Only in memory, so a restart forgets them (the
+# frontend never ends a session; the route is for curl).
+_ended_sessions: set[UUID] = set()
+
+
 async def _read_or_restore_session(session_id: UUID) -> "SessionData":
     """Return the session for this cookie, recreating it if the in-memory store lost it.
 
     Sessions live in an InMemoryBackend, so a backend restart drops them while the browser
     keeps its cookie; backend.read() then returns None. The username is the session id, so
-    restoring under the same id keeps ownership checks (owner == username) intact.
+    restoring under the same id keeps ownership checks (owner == username) intact, and a user
+    keeps their uploads across restarts. Every route gets its session here (through the verifier,
+    create_session or directly), always with an id the cookie dependency let through: signed by
+    this server (SESSION_SECRET_KEY) within the cookie's max_age. A session ended with
+    /delete_session is refused (403) instead of restored.
     """
     session_data = await backend.read(session_id)
     if session_data is None:
+        if session_id in _ended_sessions:
+            raise HTTPException(status_code=403, detail="invalid session")
         session_data = SessionData(username=str(session_id))
         await backend.create(session_id, session_data)
     return session_data
@@ -690,6 +714,73 @@ def _get_gene_symbol_map(adata_path: str) -> Dict[str, str]:
     return mapping
 
 
+# -----------------------------------------------------------------------------
+# Who may use which dataset. A built-in dataset (a folder in data/) is everyone's; an upload
+# (uploads/job_<ms>_<user tag>) is its uploader's alone, registered or not. Every route that takes
+# a dataset id checks it with _resolve_dataset_dict, every route that takes a folder in uploads/
+# with _owns_upload_folder, every route that takes a server path with _visible_dataset_path.
+# Not visible is 403 for a registered dataset id and for deleting a folder that is not the session's
+# own upload (decided from the name alone), otherwise 404 for a folder or path (its existence stays hidden).
+# -----------------------------------------------------------------------------
+
+def _user_tag(session_data: SessionData) -> str:
+    """The session's user as the upload routes write it into folder names: uploads/job_<ms>_<tag>."""
+    return _sanitize_filename(session_data.username) or "anon"
+
+
+def _owns_upload_folder(name: str, session_data: SessionData) -> bool:
+    """Whether uploads/<name> is this session's own upload. No other folder there (another user's
+    upload, or one put there by hand) is listed, registered or deleted for this session."""
+    return re.fullmatch(rf"job_\d+_{re.escape(_user_tag(session_data))}", name) is not None
+
+
+def _dataset_owner_visible(owner: Optional[str], session_data: SessionData) -> bool:
+    """Whether this session may use a registered upload of this owner: its own, or one marked shared."""
+    return owner in {session_data.username, "__shared__"}
+
+
+def _download_bases() -> List[Path]:
+    """
+    The folders a server path from the frontend is read against, most specific first: uploads/ (the
+    paths compute_footprint returns), backend/ (data/...) and / (dataset records hold absolute paths,
+    which the frontend sends with or without their leading /).
+    """
+    return [BASE_UPLOAD_DIR.resolve(), Path(__file__).resolve().parent, Path("/")]
+
+
+def _visible_dataset_path(path: Path, session_data: SessionData) -> Optional[Path]:
+    """
+    `path` resolved (symlinks and .. followed) if it lies in the folder of a dataset this session may
+    see, else None. Those folders are the folder of a built-in dataset (the "dir" of its
+    DEFAULT_DATASETS entry, or the data/<folder> registered as builtin_<folder>) and uploads/<folder>
+    of an upload registered to this user or shared, or of this user's own unregistered upload.
+    """
+    try:
+        path = Path(path).resolve()
+    except (OSError, ValueError, RuntimeError):  # a NUL byte, a symlink loop
+        return None
+    datasets = dataset_registry.get_all_datasets(as_dict=False)
+    uploads = BASE_UPLOAD_DIR.resolve()
+    if path.is_relative_to(uploads):
+        parts = path.relative_to(uploads).parts
+        if not parts:
+            return None
+        dataset = datasets.get("uploaded", {}).get(parts[0])
+        if dataset is not None:
+            visible = _dataset_owner_visible(dataset.user, session_data)
+        else:
+            visible = _owns_upload_folder(parts[0], session_data)
+        return path if visible else None
+    backend_dir = Path(__file__).resolve().parent
+    dirs = {conf["id"]: conf.get("dir", "data") for conf in DEFAULT_DATASETS}
+    for dataset_id in datasets.get("builtin", {}):
+        root = (backend_dir / dirs.get(dataset_id, f"data/{dataset_id.removeprefix('builtin_')}")).resolve()
+        # Never backend/ or a folder above it, whatever "dir" says: backend/.env holds the session secret
+        if path.is_relative_to(root) and not backend_dir.is_relative_to(root):
+            return path
+    return None
+
+
 def _get_visible_dataset_paths(session_data: SessionData) -> Dict[str, str]:
     """
     Return dataset_id -> adata_path for datasets visible to this user.
@@ -705,10 +796,8 @@ def _get_visible_dataset_paths(session_data: SessionData) -> Dict[str, str]:
         if adata_path and Path(adata_path).exists():
             visible[dataset_id] = adata_path
 
-    username = session_data.username
     for dataset_id, dataset_dict in all_datasets.get("uploaded", {}).items():
-        owner = dataset_dict.get("user")
-        if owner not in {username, "__shared__"}:
+        if not _dataset_owner_visible(dataset_dict.get("user"), session_data):
             continue
         adata_path = dataset_dict.get("adata_path")
         if adata_path and Path(adata_path).exists():
@@ -818,8 +907,7 @@ def _resolve_dataset_dict(session_data: SessionData, dataset_id: str) -> Dict[st
     if not uploaded:
         raise HTTPException(status_code=404, detail=f"Dataset '{dataset_id}' not found")
 
-    owner = uploaded.get("user")
-    if owner not in {session_data.username, "__shared__"}:
+    if not _dataset_owner_visible(uploaded.get("user"), session_data):
         raise HTTPException(status_code=403, detail=f"Dataset '{dataset_id}' is not visible")
 
     return uploaded
@@ -891,55 +979,6 @@ def _get_cached_or_compute_gene_stats(dataset_id: str, adata_path: str, gene: st
         "expires_at": now + timedelta(seconds=GENE_STATS_CACHE_TTL_SECONDS),
     }
     return stats
-
-
-def _ensure_under_max_size(upload: UploadFile) -> None:
-    """
-    If MAX_FILE_MB is set, check the upload size and raise HTTP 413 if exceeded.
-    Note: This reads the in-memory/temporary file; cost is proportional to file size.
-    """
-    if MAX_FILE_MB is None:
-        return
-    # Remember current cursor position, go to end to measure, then restore.
-    stream = upload.file
-    pos = stream.tell()
-    stream.seek(0, 2)  # seek to end
-    size_bytes = stream.tell()
-    stream.seek(pos, 0)  # restore
-    size_mb = size_bytes / (1024 * 1024)
-    print(f"MAX_FILE_MB: {MAX_FILE_MB}, size_mb: {size_mb}")
-    if size_mb > MAX_FILE_MB:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File '{upload.filename}' exceeds size limit of {MAX_FILE_MB} MB (got ~{size_mb:.1f} MB).",
-        )
-
-
-def save_file(upload: Optional[UploadFile], job_dir: Path) -> Optional[str]:
-    """
-    Persist an uploaded file inside the given job directory.
-    Returns the absolute path as string, or None if no file was provided.
-
-    - Ensures the job directory exists.
-    - Sanitizes the original filename.
-    - Writes the file stream to disk (binary mode).
-    """
-    if not upload:
-        return None
-
-    print(f"Saving uploaded file: {upload.filename}")
-    _ensure_under_max_size(upload)
-    print(f"ensured under max size: {upload.filename}")
-
-    job_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = _sanitize_filename(upload.filename or "upload.bin")
-    dest = job_dir / safe_name
-
-    with dest.open("wb") as f:
-        shutil.copyfileobj(upload.file, f)
-
-    # Return as string for JSON serialization
-    return str(dest.resolve())
 
 
 
@@ -1245,647 +1284,82 @@ def api_root():
         "ok": True,
         "message": "API ready",
         "endpoints": {
-            "POST /api/upload": "Upload form-data",
+            "POST /api/upload_pipeline_results": "Upload swarm_nextflow result folders (form-data)",
             "GET /health": "Health check",
             "GET /docs": "Interactive documentation (Swagger UI)",
         },
     }
 
 
-# -----------------------------------------------------------------------------
-# Upload endpoint
-# -----------------------------------------------------------------------------
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     print(f"[REQ] {request.method} {request.url} content-length={request.headers.get('content-length')}")
     return await call_next(request)
 
-def build_upload_request(
-    email: Optional[str],
-    dataset: str,
-    saved_files: Dict[str, Optional[str]],
-    # Spatial
-    spatial_normalization: bool,
-    spatial_filtering: bool,
-    # Tangram
-    use_tangram: bool,
-    singlecell_filtering: bool,
-    singlecell_normalization: bool,
-    gene_selection_mode: Optional[List[str]],
-    gene_list_column: Optional[str],
-    # Multiome
-    use_multiome: bool,
-    # Scores
-    score_network: bool,
-    score_squidpy: bool,
-    score_liana_plus: bool,
-    score_chromVar: bool,
-    score_differential_motif_activity: bool,
-    score_motif_enrichment: bool,
-    score_FootprintingBias: bool,
-    genome: Optional[str],
-    # Network Algos
-    alg_viper: bool,
-    alg_aucell: bool,
-    alg_gsva: bool,
-    alg_ssgsea: bool,
-    # SPONGE-Params
-    net_m_score_threshold: Optional[float],
-    net_p_adjust: Optional[str],
-    net_ensembl_id_col: Optional[str],
-    net_feature_col: Optional[str],
-    net_rna_types: Optional[str],
-    net_max_modules: Optional[int],
-    # GENIE3-Params
-    genie3_top_n_weights: Optional[int],
-    genie3_n_regulatory_genes: Optional[int],
-    genie3_n_regulons: Optional[int],
-    # Squidpy Flags + Params
-    squidpy_moranI: bool,
-    squidpy_moranI_n_perms: Optional[int],
-    squidpy_moranI_two_tailed: bool,
-    squidpy_moranI_corr_method: Optional[str],
-    squidpy_gearyC: bool,
-    squidpy_gearyC_n_perms: Optional[int],
-    squidpy_gearyC_two_tailed: bool,
-    squidpy_gearyC_corr_method: Optional[str],
-    squidpy_centrality_score: bool,
-    squidpy_centrality_score_cluster_key: Optional[str],
-    squidpy_co_occurrence: bool,
-    squidpy_co_occurrence_cluster_key: Optional[str],
-    squidpy_co_occurrence_interval: Optional[int],
-    squidpy_co_occurrence_n_splits: Optional[int],
-    squidpy_neighborhood_enrichment: bool,
-    squidpy_neighborhood_enrichment_cluster_key: Optional[str],
-    squidpy_neighborhood_enrichment_library_key: Optional[str],
-    squidpy_neighborhood_enrichment_n_perms: Optional[int],
-    # ChromVAR Flags + Params
-    chromVar_moranI: bool,
-    chromVar_moranI_n_perms: Optional[int],
-    chromVar_moranI_two_tailed: Optional[str],
-    chromVar_moranI_corr_method: Optional[str],
-    chromVar_gearyC: bool,
-    chromVar_gearyC_n_perms: Optional[int],
-    chromVar_gearyC_two_tailed: Optional[str],
-    chromVar_gearyC_corr_method: Optional[str],
-    chromVar_differential_motif_activity: bool,
-    # LIANA
-    liana_composition_column: Optional[str],
-) -> UploadRequest:
+
+# -----------------------------------------------------------------------------
+# Upload of pipeline results
+# -----------------------------------------------------------------------------
+@app.post("/api/upload_pipeline_results", dependencies=[Depends(cookie)])
+async def upload_pipeline_results(request: Request, session_data: SessionData = Depends(verifier)):
     """
-    Convert individual form parameters into a structured UploadRequest model.
+    Register results of the swarm_nextflow pipeline as datasets of the current user.
+
+    multipart/form-data: the files of one or more result folders as `files`, each with its path
+    relative to the folder the user selected in `paths` (same order), or a single .zip / .tar /
+    .tar.gz archive of such folders. A result folder is what the pipeline writes per sample and
+    stage to <outdir>/swarm_outputs/<sample>_<stage>/; each becomes one dataset, stored in
+    uploads/job_<ms>_<user>. Nothing is computed (see pipeline_upload.py).
     """
-    from models import (
-        FilesInput,
-        SpatialInput,
-        TangramInput,
-        MultiomeInput,
-        ScoresInput,
-        NetworkAlgorithms,
-        SpongeParams,
-        Genie3Params,
-        NetworkConfig,
-        SquidpyMoranIParams,
-        SquidpyGearyCParams,
-        SquidpyCentralityParams,
-        SquidpyCoOccurrenceParams,
-        SquidpyNeighborhoodEnrichmentParams,
-        SquidpyConfig,
-        ChromVarMoranIParams,
-        ChromVarGearyCParams,
-        ChromVarConfig,
-        LianaConfig,
-        UploadRequest,
-    )
-
-    files_input = FilesInput(**saved_files)
-
-    spatial_input = SpatialInput(
-        normalization=spatial_normalization,
-        filtering=spatial_filtering,
-    )
-
-    tangram_like_use = use_tangram or use_multiome
-
-    tangram_input = TangramInput(
-        use=tangram_like_use,
-        filtering=singlecell_filtering if tangram_like_use else None,
-        normalization=singlecell_normalization if tangram_like_use else None,
-        gene_selection_mode=gene_selection_mode if (tangram_like_use and gene_selection_mode) else None,
-        gene_list_column=gene_list_column if (tangram_like_use and gene_list_column) else None,
-    )
-
-    multiome_input = MultiomeInput(use=use_multiome)
-
-    scores_input = ScoresInput(
-        network=score_network,
-        squidpy=score_squidpy,
-        liana_plus=score_liana_plus,
-        chromVar=score_chromVar,
-        differential_motif_activity=score_differential_motif_activity,
-        motif_enrichment=score_motif_enrichment,
-        footprinting=score_FootprintingBias,
-    )
-
-    network_config = NetworkConfig(
-        algorithms=NetworkAlgorithms(
-            viper=alg_viper,
-            aucell=alg_aucell,
-            gsva=alg_gsva,
-            ssgsea=alg_ssgsea,
-        ),
-        sponge_params=SpongeParams(
-            m_score_threshold=net_m_score_threshold,
-            p_adjust=net_p_adjust,
-            ensembl_id_col=net_ensembl_id_col,
-            feature_col=net_feature_col,
-            rna_types=net_rna_types,
-            max_modules=net_max_modules,
-        ),
-        genie3_params=Genie3Params(
-            top_n_weights=genie3_top_n_weights,
-            n_regulatory_genes=genie3_n_regulatory_genes,
-            n_regulons=genie3_n_regulons,
-        ),
-    )
-
-    squidpy_config = SquidpyConfig(
-        moranI=squidpy_moranI,
-        moranI_params=SquidpyMoranIParams(
-            n_perms=squidpy_moranI_n_perms,
-            two_tailed=squidpy_moranI_two_tailed,
-            corr_method=squidpy_moranI_corr_method,
-        ),
-        gearyC=squidpy_gearyC,
-        gearyC_params=SquidpyGearyCParams(
-            n_perms=squidpy_gearyC_n_perms,
-            two_tailed=squidpy_gearyC_two_tailed,
-            corr_method=squidpy_gearyC_corr_method,
-        ),
-        centrality_score=squidpy_centrality_score,
-        centrality_score_params=SquidpyCentralityParams(
-            cluster_key=squidpy_centrality_score_cluster_key,
-        ),
-        co_occurrence=squidpy_co_occurrence,
-        co_occurrence_params=SquidpyCoOccurrenceParams(
-            cluster_key=squidpy_co_occurrence_cluster_key,
-            interval=squidpy_co_occurrence_interval,
-            n_splits=squidpy_co_occurrence_n_splits,
-        ),
-        neighborhood_enrichment=squidpy_neighborhood_enrichment,
-        neighborhood_enrichment_params=SquidpyNeighborhoodEnrichmentParams(
-            cluster_key=squidpy_neighborhood_enrichment_cluster_key,
-            library_key=squidpy_neighborhood_enrichment_library_key,
-            n_perms=squidpy_neighborhood_enrichment_n_perms,
-        ),
-    )
-
-    chromvar_config = ChromVarConfig(
-        moranI=chromVar_moranI,
-        moranI_params=ChromVarMoranIParams(
-            n_perms=chromVar_moranI_n_perms,
-            two_tailed=chromVar_moranI_two_tailed,
-            corr_method=chromVar_moranI_corr_method,
-        ),
-        gearyC=chromVar_gearyC,
-        gearyC_params=ChromVarGearyCParams(
-            n_perms=chromVar_gearyC_n_perms,
-            two_tailed=chromVar_gearyC_two_tailed,
-            corr_method=chromVar_gearyC_corr_method,
-        ),
-        differential_motif_activity=chromVar_differential_motif_activity,
-    )
-
-    liana_config = LianaConfig(
-        composition_column=liana_composition_column,
-    )
-
-    return UploadRequest(
-        email=email,
-        dataset=DatasetType(dataset),
-        files=files_input,
-        spatial=spatial_input,
-        tangram=tangram_input,
-        multiome=multiome_input,
-        scores=scores_input,
-        network=network_config,
-        squidpy=squidpy_config,
-        chromVar=chromvar_config,
-        liana=liana_config,
-        genome=genome,
-    )
-
-
-# Main endpoint for receiving form fields and files (multipart/form-data).
-# It creates a dedicated job directory, saves all provided files there,
-# stores a config JSON for reproducibility, and returns a summary payload.
-
-@app.post("/api/upload", dependencies=[Depends(cookie)])
-async def upload(
-    # --- metadata ---
-    email: Optional[str] = Form(None),
-    dataset: str = Form(...),
-    # --- files ---
-    spatial_h5ad: UploadFile = File(...),
-    single_cell_h5ad: Optional[UploadFile] = File(None),
-    gene_list_file: Optional[UploadFile] = File(None),
-    multiome_rds: Optional[UploadFile] = File(None),
-    fragments_tsv_gz: Optional[UploadFile] = File(None),
-    fragments_tsv_gz_tbi: Optional[UploadFile] = File(None),
-    genie3_network: Optional[UploadFile] = File(None),
-    sponge_networkanalysis: Optional[UploadFile] = File(None),
-    sponge_networkinteractions: Optional[UploadFile] = File(None),
-    liana_genie3_network: Optional[UploadFile] = File(None),
-    liana_pathway_network: Optional[UploadFile] = File(None),
-    # --- spatial options ---
-    spatial_normalization: bool = Form(False),
-    spatial_filtering: bool = Form(False),
-    # --- tangram options ---
-    use_tangram: bool = Form(False),
-    singlecell_filtering: bool = Form(False),
-    singlecell_normalization: bool = Form(False),
-    gene_list_column: Optional[str] = Form(None),
-    gene_selection_mode: Optional[List[str]] = Form(None),
-    # --- multiome options ---
-    use_multiome: bool = Form(False),
-    # --- scoring ---
-    score_network: bool = Form(False),
-    score_squidpy: bool = Form(False),
-    score_liana_plus: bool = Form(False),
-    score_chromVar: bool = Form(False),
-    score_differential_motif_activity: bool = Form(False),
-    score_motif_enrichment: bool = Form(False),
-    score_FootprintingBias: bool = Form(False),
-    genome: Optional[str] = Form(None),
-    # --- network algorithms ---
-    alg_viper: bool = Form(False),
-    alg_aucell: bool = Form(False),
-    alg_gsva: bool = Form(False),
-    alg_ssgsea: bool = Form(False),
-    # --- sponge params ---
-    net_m_score_threshold: Optional[float] = Form(None),
-    net_p_adjust: Optional[str] = Form(None),
-    net_ensembl_id_col: Optional[str] = Form(None),
-    net_feature_col: Optional[str] = Form(None),
-    net_rna_types: Optional[str] = Form(None),
-    net_max_modules: Optional[int] = Form(None),
-    # --- genie3 params ---
-    genie3_top_n_weights: Optional[int] = Form(None),
-    genie3_n_regulatory_genes: Optional[int] = Form(None),
-    genie3_n_regulons: Optional[int] = Form(None),
-    # --- squidpy params ---
-    squidpy_moranI: bool = Form(False),
-    squidpy_moranI_n_perms: Optional[int] = Form(None),
-    squidpy_moranI_two_tailed: bool = Form(False),
-    squidpy_moranI_corr_method: Optional[str] = Form(None),
-    squidpy_gearyC: bool = Form(False),
-    squidpy_gearyC_n_perms: Optional[int] = Form(None),
-    squidpy_gearyC_two_tailed: bool = Form(False),
-    squidpy_gearyC_corr_method: Optional[str] = Form(None),
-    squidpy_centrality_score: bool = Form(False),
-    squidpy_centrality_score_cluster_key: Optional[str] = Form(None),
-    squidpy_co_occurrence: bool = Form(False),
-    squidpy_co_occurrence_cluster_key: Optional[str] = Form(None),
-    squidpy_co_occurrence_interval: Optional[int] = Form(None),
-    squidpy_co_occurrence_n_splits: Optional[int] = Form(None),
-    squidpy_neighborhood_enrichment: bool = Form(False),
-    squidpy_neighborhood_enrichment_cluster_key: Optional[str] = Form(None),
-    squidpy_neighborhood_enrichment_library_key: Optional[str] = Form(None),
-    squidpy_neighborhood_enrichment_n_perms: Optional[int] = Form(None),
-    # --- chromvar params ---
-    chromVar_moranI: bool = Form(False),
-    chromVar_moranI_n_perms: Optional[int] = Form(None),
-    chromVar_moranI_two_tailed: Optional[str] = Form(None),
-    chromVar_moranI_corr_method: Optional[str] = Form(None),
-    chromVar_gearyC: bool = Form(False),
-    chromVar_gearyC_n_perms: Optional[int] = Form(None),
-    chromVar_gearyC_two_tailed: Optional[str] = Form(None),
-    chromVar_gearyC_corr_method: Optional[str] = Form(None),
-    chromVar_differential_motif_activity: bool = Form(False),
-    # --- liana params ---
-    liana_composition_column: Optional[str] = Form(None),
-    # --- session ---
-    session_data: "SessionData" = Depends(verifier),
-):
-    """
-    Main upload endpoint. Accepts multipart form data with files and options.
-    Returns a structured response with processed data paths and configuration.
-    """
-    print("=== Upload endpoint called ===")
-    raw_username = session_data.username
-    user_safe = _sanitize_filename(raw_username) or "anon"
-    job_id = f"job_{int(time.time() * 1000)}"
-    job_dir = BASE_UPLOAD_DIR / f"{job_id}_{user_safe}"
-    job_dir.mkdir(parents=True, exist_ok=True)
-
-    # 1) Save all uploaded files to disk
-    saved_files_dict = {
-        "spatial_h5ad": save_file(spatial_h5ad, job_dir),
-        "single_cell_h5ad": save_file(single_cell_h5ad, job_dir),
-        "gene_list_file": save_file(gene_list_file, job_dir),
-        "multiome_rds": save_file(multiome_rds, job_dir),
-        "fragments_tsv_gz": save_file(fragments_tsv_gz, job_dir),
-        "fragments_tsv_gz_tbi": save_file(fragments_tsv_gz_tbi, job_dir),
-        "genie3_network": save_file(genie3_network, job_dir),
-        "sponge_networkanalysis": save_file(sponge_networkanalysis, job_dir),
-        "sponge_networkinteractions": save_file(sponge_networkinteractions, job_dir),
-        "liana_genie3_network": save_file(liana_genie3_network, job_dir),
-        "liana_pathway_network": save_file(liana_pathway_network, job_dir),
-    }
-
-
-    # 2) Handle RDS to H5AD conversion if needed
-    if use_multiome and saved_files_dict.get("multiome_rds"):
-        print("Converting RDS to H5AD...")
-        rds_path = saved_files_dict["multiome_rds"]
-        h5ad_path = re.sub(r"\.rds$", ".h5ad", rds_path)
-        log_path = Path(h5ad_path).with_suffix(".log")
-        with log_path.open("w") as log_file:
-            # Offloaded to a worker thread so this blocking Rscript call doesn't stall
-            # the single asyncio event loop (and every other user's request) while it runs.
-            result = await asyncio.to_thread(
-                subprocess.run,
-                [
-                    "Rscript",
-                    str(Path(__file__).resolve().parent / "rds_to_h5ad.R"),
-                    "--rds_path", rds_path,
-                    "--assay", "RNA",
-                    "--h5ad_path", h5ad_path,
-                ],
-                stdout=log_file,
-                stderr=log_file,
-                text=True,
-                check=False,
-            )
-        use_tangram = True
-        single_cell_h5ad = h5ad_path
-        saved_files_dict["single_cell_h5ad"] = h5ad_path
-
-    # 3) Build structured UploadRequest using helper function
-    upload_request = build_upload_request(
-        email=email,
-        dataset=dataset,
-        saved_files=saved_files_dict,
-        spatial_normalization=spatial_normalization,
-        spatial_filtering=spatial_filtering,
-        use_tangram=use_tangram,
-        singlecell_filtering=singlecell_filtering,
-        singlecell_normalization=singlecell_normalization,
-        gene_selection_mode=gene_selection_mode,
-        gene_list_column=gene_list_column,
-        use_multiome=use_multiome,
-        score_network=score_network,
-        score_squidpy=score_squidpy,
-        score_liana_plus=score_liana_plus,
-        score_chromVar=score_chromVar,
-        score_differential_motif_activity=score_differential_motif_activity,
-        score_motif_enrichment=score_motif_enrichment,
-        score_FootprintingBias=score_FootprintingBias,
-        genome=genome,
-        alg_viper=alg_viper,
-        alg_aucell=alg_aucell,
-        alg_gsva=alg_gsva,
-        alg_ssgsea=alg_ssgsea,
-        net_m_score_threshold=net_m_score_threshold,
-        net_p_adjust=net_p_adjust,
-        net_ensembl_id_col=net_ensembl_id_col,
-        net_feature_col=net_feature_col,
-        net_rna_types=net_rna_types,
-        net_max_modules=net_max_modules,
-        genie3_top_n_weights=genie3_top_n_weights,
-        genie3_n_regulatory_genes=genie3_n_regulatory_genes,
-        genie3_n_regulons=genie3_n_regulons,
-        squidpy_moranI=squidpy_moranI,
-        squidpy_moranI_n_perms=squidpy_moranI_n_perms,
-        squidpy_moranI_two_tailed=squidpy_moranI_two_tailed,
-        squidpy_moranI_corr_method=squidpy_moranI_corr_method,
-        squidpy_gearyC=squidpy_gearyC,
-        squidpy_gearyC_n_perms=squidpy_gearyC_n_perms,
-        squidpy_gearyC_two_tailed=squidpy_gearyC_two_tailed,
-        squidpy_gearyC_corr_method=squidpy_gearyC_corr_method,
-        squidpy_centrality_score=squidpy_centrality_score,
-        squidpy_centrality_score_cluster_key=squidpy_centrality_score_cluster_key,
-        squidpy_co_occurrence=squidpy_co_occurrence,
-        squidpy_co_occurrence_cluster_key=squidpy_co_occurrence_cluster_key,
-        squidpy_co_occurrence_interval=squidpy_co_occurrence_interval,
-        squidpy_co_occurrence_n_splits=squidpy_co_occurrence_n_splits,
-        squidpy_neighborhood_enrichment=squidpy_neighborhood_enrichment,
-        squidpy_neighborhood_enrichment_cluster_key=squidpy_neighborhood_enrichment_cluster_key,
-        squidpy_neighborhood_enrichment_library_key=squidpy_neighborhood_enrichment_library_key,
-        squidpy_neighborhood_enrichment_n_perms=squidpy_neighborhood_enrichment_n_perms,
-        chromVar_moranI=chromVar_moranI,
-        chromVar_moranI_n_perms=chromVar_moranI_n_perms,
-        chromVar_moranI_two_tailed=chromVar_moranI_two_tailed,
-        chromVar_moranI_corr_method=chromVar_moranI_corr_method,
-        chromVar_gearyC=chromVar_gearyC,
-        chromVar_gearyC_n_perms=chromVar_gearyC_n_perms,
-        chromVar_gearyC_two_tailed=chromVar_gearyC_two_tailed,
-        chromVar_gearyC_corr_method=chromVar_gearyC_corr_method,
-        chromVar_differential_motif_activity=chromVar_differential_motif_activity,
-        liana_composition_column=liana_composition_column,
-    )
-
-    # 3b) Convert UploadRequest to Params for OOP dataset structure
     try:
-        params = Params.from_upload_request(upload_request)
-        print(f"✓ Created Params from UploadRequest")
-    except Exception as e:
-        print(f"⚠ Could not create Params: {e}; will use raw UploadRequest")
-        params = None
-
-    # 4) Convert UploadRequest to dict for pipeline processing
-    payload = upload_request.model_dump(exclude_none=False)
-
-    # 5) Run analysis pipeline, bounded by MAX_CONCURRENT_PIPELINES so concurrent uploads
-    #    queue instead of all piling onto the machine at once (see the constant's note).
-    semaphore = get_pipeline_semaphore()
-    if semaphore.locked():
-        print(
-            f"⏳ Pipeline slots full ({MAX_CONCURRENT_PIPELINES} running) — "
-            f"queueing job {os.path.basename(job_dir)}",
-            flush=True,
-        )
-    queued_at = datetime.now()
-    async with semaphore:
-        waited = (datetime.now() - queued_at).total_seconds()
-        if waited > 1:
-            print(f"▶ Starting queued job {os.path.basename(job_dir)} after {waited:.0f}s wait",
-                  flush=True)
-        out_dir = await calculate_scores_helper(job_dir, payload)
-
-    print(f"\n=== DEBUG upload() ===")
-    print(f"dataset: {dataset}")
-    print(f"job_dir: {job_dir}")
-    print(f"out_dir: {out_dir}")
-
-    # 6) Identify output files
-    adata_path = None
-    selected_reason = None
-    tangram_adata_path = None
-    out_files = {}
-
-    if out_dir is not None:
-        out_dir = Path(out_dir)
-        # Check for xenium cells file first
-        xenium_cells_file = out_dir / "xenium_cells_with_grid_scores.h5ad"
-        st_scores_file = out_dir / "adata_st_scores.h5ad"
-        tg_scores_file = out_dir / "adata_tg_scores.h5ad"
-
-        if xenium_cells_file.exists() and xenium_cells_file.is_file():
-            adata_path = str(xenium_cells_file)
-            selected_reason = "xenium_cells_with_grid_scores"
-        elif st_scores_file.exists() and st_scores_file.is_file():
-            adata_path = str(st_scores_file)
-            selected_reason = "adata_st_scores"
-        elif tg_scores_file.exists() and tg_scores_file.is_file():
-            adata_path = str(tg_scores_file)
-            selected_reason = "adata_tg_scores"
-        else:
-            adata_path = str(saved_files_dict.get("spatial_h5ad"))
-            selected_reason = "original_spatial"
-
-
-        tangram_adata_path = str(out_dir / "tangram_results.h5ad") if (out_dir / "tangram_results.h5ad").exists() else None
-        geojson_path = os.path.join(job_dir, "hexagons.geojson")
-        if geojson_path:
-            out_files["geojson_path"] = f"/api/geojson/{job_id}_{user_safe}"
-            print("geojson_path:", geojson_path)
-            print("geojson input adata:", adata_path)
-            print("geojson data_type:", dataset.lower())
-
-            # Offloaded to a worker thread so this blocking call doesn't stall the
-            # single asyncio event loop (and every other user's request) while it runs.
-            await asyncio.to_thread(
-                subprocess.run,
-                [
-                    "python3",
-                    str(Path(__file__).resolve().parent / "visium_to_geojson.py"),
-                    "--adata", adata_path,
-                    "--outpath", geojson_path,
-                    "--data_type", dataset.lower(),
-                ],
-                check=True,
-            )
-            print(f"✓ Generated GeoJSON at {geojson_path}")
-        geojson_path = str(out_dir / "hexagons.geojson") if (out_dir / "hexagons.geojson").exists() else None
-
-        # Network files
-        if Path(out_dir / "genie_network_filtered_st.csv").exists():
-            out_files["genie_network_path"] = str(out_dir / "genie_network_filtered_st.csv")
-        if Path(out_dir / "sponge_network_filtered_st.csv").exists():
-            out_files["sponge_network_path"] = str(out_dir / "sponge_network_filtered_st.csv")
-
-        # Xenium-specific paths
-        if Path(out_dir / "xenium_cells_with_grid_scores.h5ad").exists():
-            out_files["xenium_grid_adata_path"] = str(out_dir / "xenium_cells_with_grid_scores.h5ad")
-
-        # Multiome-specific paths (always-present outputs)
-        multiome_always_present = [
-            ("adata_st_scores.h5ad", "adata_st_scores_path"),
-            ("adata_tg_scores.h5ad", "adata_tg_scores_path"),
-            ("adata_map.h5ad", "adata_map_path"),
-            ("adata_map.X.csv", "adata_map_X_csv_path"),
-            ("adata_map.var.csv", "adata_map_var_csv_path"),
-            ("calc_scores.log", "calc_scores_log_path"),
-            ("global_motif_analysis.rds", "global_motif_analysis_path"),
-        ]
-        for filename, key in multiome_always_present:
-            path = out_dir / filename
-            if path.exists():
-                out_files[key] = str(path)
-
-        # Multiome-specific paths (conditional outputs)
-        multiome_conditional = [
-            ("motif_to_tf.csv", "motif_to_tf_csv_path"),
-            ("spot_obj_chromvar.rds", "spot_obj_chromvar_path"),
-            ("spot_obj_footprints.rds", "spot_obj_footprints_path"),
-            ("dissociated_obj_footprints.rds", "dissociated_obj_footprints_path"),
-            ("chromvar_scores.csv", "chromvar_scores_csv_path"),
-        ]
-
-        for filename, key in multiome_conditional:
-            path = out_dir / filename
-            if path.exists():
-                out_files[key] = str(path)
-
-        # Multiome dict-based paths (diff_motif_activity_csv_paths, footprint_pdf_paths)
-        # These are typically in subdirectories, scan for them if multiome was enabled
-        multiome_dir = out_dir / "multiome"
-        if multiome_dir.exists():
-            diff_motif_csvs = {}
-            footprint_pdfs = {}
-
-            for item in multiome_dir.iterdir():
-                if item.is_file():
-                    if "diff_motif_activity" in item.name and item.suffix == ".csv":
-                        # Extract comparison name from filename (if pattern is known)
-                        comparison = item.stem.replace("diff_motif_activity_", "").replace("_comparison", "")
-                        diff_motif_csvs[comparison] = str(item)
-                    elif item.suffix == ".pdf" and "footprint" in item.name:
-                        # Extract motif ID from filename (if pattern is known)
-                        motif_id = item.stem.replace("footprint_", "").replace("_pdf", "")
-                        footprint_pdfs[motif_id] = str(item)
-
-            if diff_motif_csvs:
-                out_files["diff_motif_activity_csv_paths"] = diff_motif_csvs
-            if footprint_pdfs:
-                out_files["footprint_pdf_paths"] = footprint_pdfs
-
-    if adata_path is None:
-        adata_path = saved_files_dict.get("spatial_h5ad")
-        selected_reason = "fallback_to_input"
-
-    out_files["adata_path"] = adata_path
-    if tangram_adata_path:
-        out_files["tangram_adata_path"] = tangram_adata_path
-
-    payload["output_files"] = out_files
-
-    # 7) Create and register Dataset object if Params were successfully created
-    if params is not None and adata_path:
+        form = await request.form(max_files=MAX_UPLOAD_FILES, max_fields=MAX_UPLOAD_FILES + 16)
+    except Exception as e:  # too many parts, or a malformed body
+        raise HTTPException(status_code=400, detail=f"Could not read the upload: {e}")
+    try:
+        files = [f for f in form.getlist("files") if not isinstance(f, str)]
+        paths = [p for p in form.getlist("paths") if isinstance(p, str)]
+        if not files:
+            raise HTTPException(status_code=400, detail="No files received.")
+        if len(paths) != len(files):
+            raise HTTPException(status_code=400, detail="Each file needs its relative path in 'paths'.")
+        user_tag = _user_tag(session_data)
         try:
-            dataset_obj = DatasetFactory.create_dataset(
-                params=params,
-                dataset_id=f"{job_id}_{user_safe}",
-                user=raw_username,
-                adata_path=adata_path,
-                tangram_adata_path=tangram_adata_path,
-                geojson_path=out_files.get("geojson_path"),
-                genie_network_path=out_files.get("genie_network_path"),
-                sponge_network_path=out_files.get("sponge_network_path"),
-                # Xenium-specific
-                xenium_grid_adata_path=out_files.get("xenium_grid_adata_path"),
-                # Multiome: always-present
-                adata_st_scores_path=out_files.get("adata_st_scores_path"),
-                adata_tg_scores_path=out_files.get("adata_tg_scores_path"),
-                adata_map_path=out_files.get("adata_map_path"),
-                adata_map_X_csv_path=out_files.get("adata_map_X_csv_path"),
-                adata_map_var_csv_path=out_files.get("adata_map_var_csv_path"),
-                calc_scores_log_path=out_files.get("calc_scores_log_path"),
-                global_motif_analysis_path=out_files.get("global_motif_analysis_path"),
-                # Multiome: conditional
-                motif_to_tf_csv_path=out_files.get("motif_to_tf_csv_path"),
-                spot_obj_chromvar_path=out_files.get("spot_obj_chromvar_path"),
-                spot_obj_footprints_path=out_files.get("spot_obj_footprints_path"),
-                dissociated_obj_footprints_path=out_files.get("dissociated_obj_footprints_path"),
-                chromvar_scores_csv_path=out_files.get("chromvar_scores_csv_path"),
-                diff_motif_activity_csv_paths=out_files.get("diff_motif_activity_csv_paths"),
-                footprint_pdf_paths=out_files.get("footprint_pdf_paths"),
+            # Writing and unpacking gigabytes blocks: in a worker thread, not on the event loop
+            installed = await asyncio.to_thread(
+                pipeline_upload.receive,
+                [(path, upload.file) for path, upload in zip(paths, files)],
+                BASE_UPLOAD_DIR,
+                user_tag,
+                max_bytes=MAX_UPLOAD_MB * 2**20,
+                max_unpacked_bytes=MAX_UNPACKED_MB * 2**20,
+                max_files=MAX_UPLOAD_FILES,
             )
-            dataset_registry.register_uploaded_dataset(dataset=dataset_obj)
-            print(f"✓ Registered Dataset: {dataset_obj.id}")
-        except Exception as e:
-            print(f"⚠ Could not register Dataset object: {e}")
-            import traceback
-            traceback.print_exc()
+        except pipeline_upload.UploadError as e:
+            raise HTTPException(status_code=e.status_code, detail=str(e))
 
-    # 8) Persist config for reproducibility
-    (job_dir / f"{job_id}_config.json").write_text(
-        json.dumps(payload, indent=2, default=str), encoding="utf-8"
-    )
-
-    # 9) Return clean JSON response
-    return payload
+        registered = []
+        for result in installed:
+            try:
+                dataset = dataset_registry.register_dataset_from_config(
+                    config_file=result.config_file, user=session_data.username
+                )
+            except Exception as e:
+                # All or nothing: withdraw what this upload registered and stored so far
+                for other in installed:
+                    dataset_registry.remove_dataset(other.dataset_id)
+                    shutil.rmtree(other.path, ignore_errors=True)
+                raise HTTPException(status_code=400, detail=f"{result.source}: could not register the dataset ({e}).")
+            registered.append({
+                "id": dataset.id,
+                "alias": dataset.alias,
+                "type": dataset.type,
+                "source": result.source,
+                "missing_files": result.missing_files,
+            })
+            print(f"✓ Uploaded pipeline result {result.source} as {dataset.id} for {session_data.username}")
+        return {"datasets": registered}
+    finally:
+        await form.close()
 
 @app.post("/api/on_demand_grn_evaluation", dependencies=[Depends(cookie)])
 async def on_demand_grn_evaluation(
@@ -2211,8 +1685,10 @@ async def get_datasets(session_data: SessionData = Depends(verifier)):
             "uploaded": {},
         }
 
-        # Process builtin datasets
+        # Process builtin datasets: with the dataset registry on, those this session loaded in the dialog
         for dataset_id, dataset_dict in all_datasets.get("builtin", {}).items():
+            if DATASET_REGISTRY and dataset_id not in session_data.builtin_datasets:
+                continue
             adata_path = dataset_dict.get("adata_path")
             if adata_path and Path(adata_path).exists():
                 datasets_json["builtin"][dataset_id] = dataset_dict
@@ -2261,6 +1737,7 @@ async def get_dataset_capabilities(dataset_id: str, session_data: SessionData = 
         }
     """
     try:
+        _resolve_dataset_dict(session_data, dataset_id)  # 404 if unknown, 403 for another user's upload
         dataset = dataset_registry.get_dataset_by_id(dataset_id, as_dict=False)
         if not dataset:
             raise HTTPException(status_code=404, detail=f"Dataset {dataset_id} not found")
@@ -2309,13 +1786,45 @@ async def get_dataset_capabilities(dataset_id: str, session_data: SessionData = 
 @app.get("/api/unregistered_datasets", dependencies=[Depends(cookie)])
 async def get_unregistered_datasets(session_data: SessionData = Depends(verifier)):
     """
-    Get list of unregistered datasets from uploads folder.
-    Used by popup dialog to show what datasets can be recovered/registered.
+    The datasets the dialog offers this session to load (POST /api/register_dataset loads one):
+    with the dataset registry on, the built-in datasets it has not loaded ("kind": "builtin",
+    "default" for those in DEFAULT_DATASETS, ticked in the dialog), and its own upload folders
+    that are not registered ("kind": "upload"). "ask": open the dialog by itself, because the
+    registry is on and this session has no dataset loaded yet.
     """
     try:
-        unregistered = dataset_registry.get_unregistered_datasets(BASE_UPLOAD_DIR)
-        print(f"Found {len(unregistered)} unregistered datasets")
-        return {"datasets": unregistered}
+        unregistered = [
+            {**d, "kind": "upload"}
+            for d in dataset_registry.get_unregistered_datasets(BASE_UPLOAD_DIR)
+            # Only this session's own uploads: not another user's, nor a folder put into uploads/ by hand
+            if _visible_dataset_path(Path(d["config_path"]), session_data) is not None
+        ]
+        all_datasets = dataset_registry.get_all_datasets(as_dict=True)
+        builtins = []
+        if DATASET_REGISTRY:
+            default_ids = {conf["id"] for conf in DEFAULT_DATASETS}
+            for dataset_id, dataset_dict in all_datasets.get("builtin", {}).items():
+                adata_path = dataset_dict.get("adata_path")
+                if dataset_id in session_data.builtin_datasets or not (adata_path and Path(adata_path).exists()):
+                    continue
+                builtins.append({
+                    "dataset_id": dataset_id,
+                    "alias": dataset_dict.get("alias") or dataset_id,
+                    "dataset_type": dataset_dict.get("dataset_type") or "Unknown",
+                    "created_at": None,
+                    "adata_exists": True,
+                    "status": "ready",
+                    "missing_files": None,
+                    "is_complete": True,
+                    "kind": "builtin",
+                    "default": dataset_id in default_ids,
+                })
+            # The defaults first, then by name
+            builtins.sort(key=lambda d: (not d["default"], d["alias"].lower()))
+        own_uploads = any(d.get("user") == session_data.username for d in all_datasets.get("uploaded", {}).values())
+        ask = DATASET_REGISTRY and not session_data.builtin_datasets and not own_uploads
+        print(f"Offering {len(builtins)} built-in and {len(unregistered)} uploaded datasets (ask: {ask})")
+        return {"datasets": builtins + unregistered, "registry": DATASET_REGISTRY, "ask": ask}
     except Exception as e:
         print(f"✗ Error in get_unregistered_datasets: {e}")
         import traceback
@@ -2326,13 +1835,30 @@ async def get_unregistered_datasets(session_data: SessionData = Depends(verifier
 @app.post("/api/register_dataset", dependencies=[Depends(cookie)])
 async def register_dataset(
     dataset_id: str,
+    session_id: UUID = Depends(cookie),
     session_data: SessionData = Depends(verifier)
 ):
     """
-    Register an unregistered dataset from its config file.
-    The dataset_id corresponds to the job directory name.
+    Load a dataset into this session from the dataset dialog: a built-in dataset joins the
+    session's dataset menu (nothing on disk changes), an upload folder of this session is
+    registered from its config file (dataset_id is the folder name).
     """
     try:
+        builtin = dataset_registry.get_all_datasets(as_dict=True).get("builtin", {})
+        if dataset_id in builtin:
+            if DATASET_REGISTRY:
+                # Read the session again right before writing it: the dialog loads several datasets at
+                # once, and each request's copy from the verifier would drop the others' ids
+                current = await _read_or_restore_session(session_id)
+                if dataset_id not in current.builtin_datasets:
+                    current.builtin_datasets.append(dataset_id)
+                    await backend.update(session_id, current)
+            print(f"✓ Loaded built-in dataset {dataset_id} for user {session_data.username}")
+            return {"success": True, "message": f"Dataset {dataset_id} loaded", "dataset": builtin[dataset_id]}
+
+        # Only this session's own upload (registering makes it the dataset's owner)
+        if not _owns_upload_folder(dataset_id, session_data):
+            raise HTTPException(status_code=404, detail=f"Config file not found for dataset {dataset_id}")
         job_dir = BASE_UPLOAD_DIR / dataset_id
 
         # Look for config file matching pattern job_*_config.json
@@ -2358,6 +1884,8 @@ async def register_dataset(
             "message": f"Dataset {dataset_id} registered successfully",
             "dataset": dataset.to_dict()
         }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -2377,6 +1905,11 @@ async def delete_unregistered_dataset(
     Only unregistered datasets can be deleted via this endpoint.
     """
     try:
+        # Only this session's own upload: never another user's, nor a folder put into uploads/ by hand.
+        # Checked from the name alone, before anything on disk is touched, so the 403 reveals nothing.
+        if not _owns_upload_folder(dataset_id, session_data):
+            raise HTTPException(status_code=403, detail=f"Dataset {dataset_id} is not one of this session's uploads")
+
         # Verify it's actually unregistered
         if dataset_id in dataset_registry.datasets.get("uploaded", {}):
             raise HTTPException(
@@ -2438,12 +1971,10 @@ async def get_geojson(
             # carries; for everyone else it does not exist (404, not 403, so its existence is not revealed).
             registered = dataset_registry.get_all_datasets(as_dict=True).get("uploaded", {}).get(dataset_id)
             if registered:
-                if registered.get("user") not in {session_data.username, "__shared__"}:
+                if not _dataset_owner_visible(registered.get("user"), session_data):
                     raise HTTPException(status_code=403, detail=f"Dataset '{dataset_id}' is not visible")
-            else:
-                user_safe = _sanitize_filename(session_data.username) or "anon"
-                if not dataset_id.endswith(f"_{user_safe}"):
-                    raise HTTPException(status_code=404, detail="GeoJSON file not found")
+            elif not _owns_upload_folder(dataset_id, session_data):
+                raise HTTPException(status_code=404, detail="GeoJSON file not found")
         # Construct path from dataset_id - uploaded datasets have format: {job_id}_{user_safe}
         # Builtin datasets have format: builtin_{name}
 
@@ -2589,16 +2120,17 @@ async def create_session(request: Request, response: Response):
     longer choose its own username (that was an ownership-check bypass,
     since dataset ownership is checked as `owner == session_data.username`).
 
-    If the request already carries a valid, known session cookie, that
-    session is reused as-is so a returning user keeps seeing their own
-    uploads. Otherwise a fresh, server-generated identity is created.
+    If the request already carries a valid session cookie (signed by this server
+    within its max_age), that identity is kept, its session restored if a backend
+    restart dropped it, so a returning user keeps seeing their own uploads.
+    Otherwise a fresh, server-generated identity is created.
 
     Example: `curl -c cookies.txt -X POST http://127.0.0.1:3000/create_session`
     """
     try:
         existing_session_id = cookie(request)
-        existing_data = await backend.read(existing_session_id)
-    except HTTPException:
+        existing_data = await _read_or_restore_session(existing_session_id)
+    except HTTPException:  # no cookie, a bad or expired signature, or a session ended with /delete_session
         existing_data = None
 
     if existing_data is not None:
@@ -2625,6 +2157,7 @@ async def del_session(response: Response, session_id: UUID = Depends(cookie)):
     """
     Example: `curl -b cookies.txt -X POST http://127.0.0.1:3000/delete_session`
     """
+    _ended_sessions.add(session_id)  # never restored, see _read_or_restore_session
     try:
         await backend.delete(session_id)
     except KeyError:
@@ -2648,6 +2181,9 @@ async def read_adata(
     ```
     """
     session_data = await _read_or_restore_session(session_id)
+    # Only an AnnData in a dataset folder this session may see: a built-in one or its own upload
+    if _visible_dataset_path(Path(adata_path.path), session_data) is None:
+        raise HTTPException(status_code=404, detail="AnnData file not found")
 
     session_data.adata_path = adata_path.path
 
@@ -2671,9 +2207,10 @@ async def read_adata(
 
 @app.get("/download_adata", dependencies=[Depends(cookie)])
 async def download_adata(session_data: SessionData = Depends(verifier)):
-    file_path = session_data.adata_path
-    if not os.path.exists(file_path):
-        return {"error": "File not found"}
+    # The session's AnnData, if it lies in a dataset folder this session may see
+    file_path = _visible_dataset_path(Path(session_data.adata_path), session_data) if session_data.adata_path else None
+    if file_path is None or not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(
         file_path,
         media_type="application/octet-stream",
@@ -2697,7 +2234,11 @@ async def read_network_genie(
 
     session_data = await _read_or_restore_session(session_id)
 
-    if genie_network_path.path and not os.path.exists(genie_network_path.path):
+    # Only a network in a dataset folder this session may see: a built-in one or its own upload
+    if genie_network_path.path and (
+        not os.path.exists(genie_network_path.path)
+        or _visible_dataset_path(Path(genie_network_path.path), session_data) is None
+    ):
         raise HTTPException(status_code=400, detail="TF-GRN network file not found")
     elif genie_network_path.path:
         session_data.genie_network_path = genie_network_path.path
@@ -2722,7 +2263,11 @@ async def read_network_sponge(sponge_network_path: SpongeNetworksPath, session_i
      """
     session_data = await _read_or_restore_session(session_id)
 
-    if sponge_network_path.path and not os.path.exists(sponge_network_path.path):
+    # Only a network in a dataset folder this session may see: a built-in one or its own upload
+    if sponge_network_path.path and (
+        not os.path.exists(sponge_network_path.path)
+        or _visible_dataset_path(Path(sponge_network_path.path), session_data) is None
+    ):
         raise HTTPException(status_code=400, detail="Sponge network file not found")
     elif sponge_network_path.path:
         session_data.sponge_network_path = sponge_network_path.path
@@ -2995,6 +2540,8 @@ async def get_gene_symbols(
 
     Example: `curl -b cookies.txt http://127.0.0.1:3000/api/gene_symbols?dataset_id=job_123`
     """
+    if dataset_id:
+        _resolve_dataset_dict(session_data, dataset_id)  # 404 if unknown, 403 for another user's upload
     try:
         adata_path = _resolve_adata_path(session_data, dataset_id)
         symbols = _get_gene_symbol_map(adata_path)
@@ -3146,23 +2693,17 @@ async def get_obsm_row(
 
 
 @app.get("/api/download/{file_path:path}", dependencies=[Depends(cookie)])
-async def download_file(file_path: str):
-    full_path = (BASE_UPLOAD_DIR / file_path).resolve()
-
-    if not full_path.exists() or not full_path.is_file():
-        # Fallback 1: check if file_path is an absolute path (leading slash stripped by FastAPI)
-        alt = Path("/" + file_path).resolve()
-        if alt.exists() and alt.is_file():
-            full_path = alt
-        elif Path(file_path).is_file():
-            full_path = Path(file_path).resolve()
-        # Fallback 2: check relative to backend directory (for data/...)
-        elif (Path(__file__).resolve().parent / file_path).is_file():
-            full_path = (Path(__file__).resolve().parent / file_path).resolve()
-        else:
-            raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
-
-    return FileResponse(str(full_path))
+async def download_file(file_path: str, session_data: SessionData = Depends(verifier)):
+    """
+    Serve a file of a dataset this session may see (_visible_dataset_path); anything else is a 404.
+    file_path is relative to one of _download_bases(): a footprint_url of compute_footprint, data/...,
+    or an absolute path from a dataset record.
+    """
+    for base in _download_bases():
+        path = _visible_dataset_path(base / file_path.lstrip("/"), session_data)
+        if path is not None and os.path.isfile(path):
+            return FileResponse(str(path))
+    raise HTTPException(status_code=404, detail="File not found")
 
 
 
@@ -3444,6 +2985,9 @@ async def compute_footprint(
 
     # The job output dir is the directory containing the adata file
     out_dir = Path(adata_path).resolve().parent
+    # Only in the folder of a dataset this session may see (without a dataset_id: the session's AnnData)
+    if _visible_dataset_path(out_dir, session_data) is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
 
     # Validate required files exist before launching R
     spot_rds = out_dir / "spot_obj_footprints.rds"
@@ -3483,11 +3027,14 @@ async def compute_footprint(
     all_datasets = dataset_registry.get_all_datasets()
     for single_motif in motif:
         pdf_filename = f"footprint_{single_motif}_{cluster_by}.pdf"
-        pdf_path = out_dir / pdf_filename
-        if not pdf_path.exists():
+        # None if motif or cluster_by lead out of the dataset folder
+        pdf_path = _visible_dataset_path(out_dir / pdf_filename, session_data)
+        if pdf_path is None or not pdf_path.exists():
             raise HTTPException(status_code=500, detail=f"Expected output {pdf_filename} was not created")
 
-        relative_pdf = str(pdf_path.relative_to(BASE_UPLOAD_DIR.resolve()))
+        # The path /api/download serves it under: relative to uploads/ or backend/ (data/...), else absolute
+        base = next(b for b in _download_bases() if pdf_path.is_relative_to(b))
+        relative_pdf = pdf_path.relative_to(base).as_posix()
         for category in ("uploaded", "builtin"):
             for ds_id, info in all_datasets.get(category, {}).items():
                 if info.get("adata_path") == adata_path:
@@ -3574,6 +3121,8 @@ async def get_spatial_correlation_matrix(
     features: Optional[List[str]] = Query(default=None),
     categories: Optional[List[str]] = Query(default=None),
     per_category: int = Query(default=spatial_correlation.DEFAULT_PER_CATEGORY, ge=3, le=spatial_correlation.MAX_PER_CATEGORY),
+    adjust_composition: bool = Query(default=False),
+    adjust_depth: bool = Query(default=False),
     session_data: SessionData = Depends(verifier),
 ):
     try:
@@ -3602,7 +3151,8 @@ async def get_spatial_correlation_matrix(
     adata = _load_adata_cached(adata_path)
     try:
         result = await asyncio.to_thread(
-            spatial_correlation.compute_spatial_correlation_matrix, adata, genes, features, categories, per_category)
+            spatial_correlation.compute_spatial_correlation_matrix, adata, genes, features, categories, per_category,
+            adjust_composition, adjust_depth)
     except spatial_correlation.CorrelationError as err:
         return _correlation_error_response(err)
     except Exception as e:
@@ -3623,6 +3173,8 @@ async def get_spatial_correlation_pair(
     # up in `dataset_id` (the main dataset) alone, so a compare-only feature could never resolve
     # and silently came back as a column of zeros.
     dataset_id_b: Optional[str] = None,
+    adjust_composition: bool = Query(default=False),
+    adjust_depth: bool = Query(default=False),
     session_data: SessionData = Depends(verifier),
 ):
     try:
@@ -3653,7 +3205,8 @@ async def get_spatial_correlation_pair(
 
     try:
         result = await asyncio.to_thread(
-            spatial_correlation.get_pair_scatter_data, adata, feature_id_a, feature_id_b, adata_b
+            spatial_correlation.get_pair_scatter_data, adata, feature_id_a, feature_id_b, adata_b, adjust_composition,
+            adjust_depth
         )
         return JSONResponse(content=result)
     except spatial_correlation.CorrelationError as err:
@@ -3664,6 +3217,49 @@ async def get_spatial_correlation_pair(
         return _correlation_error_response(
             spatial_correlation.CorrelationError("correlation_failed", str(e), 400)
         )
+
+
+def _contrast_adata(session_data: SessionData, dataset_id: str):
+    adata_path = _resolve_adata_path(session_data, dataset_id)
+    if not adata_path or not Path(adata_path).exists():
+        raise HTTPException(status_code=404, detail=f"Dataset h5ad file for '{dataset_id}' not found")
+    return _load_adata_cached(adata_path)
+
+
+@app.get("/api/datasets/{dataset_id}/group_contrast_options", dependencies=[Depends(cookie)])
+async def get_group_contrast_options(dataset_id: str, session_data: SessionData = Depends(verifier)):
+    """Groupings (obs columns), score layers and available adjustments for the Group Contrast panel."""
+    adata = _contrast_adata(session_data, dataset_id)
+    return JSONResponse(content=await asyncio.to_thread(group_contrast.contrast_options, adata))
+
+
+@app.get("/api/datasets/{dataset_id}/group_contrast", dependencies=[Depends(cookie)])
+async def get_group_contrast(
+    dataset_id: str,
+    group_col: str,
+    group1: str,
+    group2: str,
+    category: str,
+    adjust_composition: bool = Query(default=False),
+    adjust_depth: bool = Query(default=False),
+    n_surrogates: int = Query(default=group_contrast.DEFAULT_SURROGATES, ge=200, le=10000),
+    session_data: SessionData = Depends(verifier),
+):
+    """Contrast of two spot groups over one score layer (partial rank correlation, optional depth / composition
+    adjustment, Moran spectral surrogate p-values, BH q within the layer)."""
+    adata = _contrast_adata(session_data, dataset_id)
+    try:
+        result = await asyncio.to_thread(
+            group_contrast.compute_group_contrast, adata, group_col, group1, group2, category,
+            adjust_composition, adjust_depth, n_surrogates)
+    except spatial_correlation.CorrelationError as err:
+        return _correlation_error_response(err)
+    except Exception as e:
+        print(f"[group_contrast] {type(e).__name__}: {e}")
+        return _correlation_error_response(
+            spatial_correlation.CorrelationError("contrast_failed", f"Could not compute the contrast: {e}", 500)
+        )
+    return JSONResponse(content=result)
 
 
 if __name__ == "__main__":

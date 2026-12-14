@@ -1,5 +1,7 @@
 .unregistered-datasets-dialog {
-  min-width: 900px;
+  // Never wider than the dialog, which a narrow window makes narrower than 900px (Material's
+  // 80vw cap): the buttons stay in view, and the table scrolls sideways in its container
+  min-width: min(900px, 100%);
   max-width: 1200px;
   max-height: 80vh;
 
@@ -46,6 +48,11 @@
 .datasets-table-container {
   overflow-x: auto;
   margin-bottom: 1rem;
+}
+
+// "Built-in" would break at its hyphen in a narrow dialog
+.kind-cell {
+  white-space: nowrap;
 }
 
 .datasets-table {

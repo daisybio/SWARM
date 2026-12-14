@@ -1,0 +1,77 @@
+<h4 class="hx-title-with-info">
+  Group Contrast
+  <button mat-icon-button type="button" class="hx-info-btn" matTooltipPosition="above"
+    matTooltip="Contrasts two groups of spots (for example two pathologist-annotated regions) over a whole layer of scores, such as PROGENy pathways, TF activities, ligand-receptor scores or the 1,000 most variable genes. Statistic: partial rank correlation between the group indicator and each feature, given the chosen covariates; positive = higher in group 1. p: Moran spectral surrogates, which keep each feature's spatial autocorrelation and break only its relation to the group labels (spots are not independent replicates). q: Benjamini-Hochberg within the layer.">
+    <mat-icon>help_outline</mat-icon>
+  </button>
+</h4>
+
+<div *ngIf="isLoadingOptions" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading options…</div>
+<div *ngIf="optionsError" class="no-data">{{ optionsError }}</div>
+
+<ng-container *ngIf="options && !optionsError">
+  <div *ngIf="!options.groupings.length || !options.layers.length" class="no-data">
+    This dataset has no grouping with at least two groups, or no score layer, to contrast.
+  </div>
+
+  <div *ngIf="options.groupings.length && options.layers.length" class="controls">
+    <div class="row">
+      <mat-form-field appearance="fill">
+        <mat-label>Group by</mat-label>
+        <mat-select [value]="groupCol" (selectionChange)="onGroupColChange($event.value)">
+          <mat-option *ngFor="let g of options.groupings" [value]="g.column">{{ label(g.column) }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field appearance="fill">
+        <mat-label>Layer</mat-label>
+        <mat-select [value]="category" (selectionChange)="category = $event.value; result = null"
+          [matTooltip]="layerDescription" matTooltipPosition="above" matTooltipShowDelay="400">
+          <mat-option *ngFor="let l of options.layers" [value]="l.category" [matTooltip]="l.description || ''"
+            matTooltipPosition="right" matTooltipShowDelay="300">{{ l.label }} ({{ l.n_features }})</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+    <div class="row">
+      <mat-form-field appearance="fill">
+        <mat-label>Group 1</mat-label>
+        <mat-select [value]="group1" (selectionChange)="onGroup1Change($event.value)">
+          <mat-option *ngFor="let l of levels" [value]="l.name">{{ l.name }} (n={{ l.n }})</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <button mat-icon-button type="button" class="swap" (click)="swapGroups()" matTooltip="Swap the two groups">
+        <mat-icon>swap_horiz</mat-icon>
+      </button>
+      <mat-form-field appearance="fill">
+        <mat-label>Group 2</mat-label>
+        <mat-select [value]="group2" (selectionChange)="onGroup2Change($event.value)">
+          <mat-option *ngFor="let l of levels" [value]="l.name">{{ l.name }} (n={{ l.n }})</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+    <div class="row checks">
+      <mat-checkbox [checked]="adjustDepth" (change)="adjustDepth = $event.checked" [disabled]="!depthAvailable || isRunning"
+        [matTooltip]="depthAvailable ? 'Adjust for sequencing depth (' + options.depth_columns.join(', ') + '): library size differs between tissue regions and drives many scores.' : 'This dataset has no sequencing-depth column (n_counts / n_genes).'">
+        Adjust for sequencing depth
+      </mat-checkbox>
+      <mat-checkbox [checked]="adjustComposition" (change)="adjustComposition = $event.checked" [disabled]="!compositionAvailable || isRunning"
+        [matTooltip]="compositionAvailable ? 'Adjust for the inferred cell-type composition (' + options.composition_table + ').' : 'This dataset has no cell-type composition table.'">
+        Adjust for cell-type composition
+      </mat-checkbox>
+      <button mat-flat-button color="primary" type="button" (click)="run()" [disabled]="!canRun">Run contrast</button>
+    </div>
+  </div>
+</ng-container>
+
+<div *ngIf="isRunning" class="hint"><mat-spinner diameter="18"></mat-spinner> Computing (spatial null)…</div>
+<div *ngIf="runError" class="no-data">{{ runError }}</div>
+
+<ng-container *ngIf="result && !isRunning">
+  <div class="summary">
+    <strong>{{ result.group1 }}</strong> (n={{ result.n1 }}) vs <strong>{{ result.group2 }}</strong> (n={{ result.n2 }}) · {{ result.label }}
+    <div class="note">{{ adjustmentNote }} Spatial null: {{ result.n_surrogates }} surrogates (p resolution {{ pFmt(result.p_resolution) }}); q = BH within the layer ({{ result.features.length }} features).
+      <span *ngIf="result.dropped.length" [matTooltip]="result.dropped.join(', ')"> {{ result.dropped.length }} features left out (covariates themselves or fully explained by them; hover for the list).</span>
+    </div>
+  </div>
+  <app-table [data]="tableData" [indexColumnLabel]="'Feature'" [columnInfoOverrides]="columnInfoOverrides"
+    [customActions]="customActions" [customActive]="activeShown" (customAction)="onCustomAction($event)"></app-table>
+</ng-container>

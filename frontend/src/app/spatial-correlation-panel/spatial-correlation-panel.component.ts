@@ -5,6 +5,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Subscription } from 'rxjs';
 import { MatButtonModule } from '@angular/material/button';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -56,6 +57,9 @@ export interface PairScatterData {
     is_dependent: boolean;
     dependency_reason: string;
     total_cells: number;
+    /** Set when the pair was residualised on the cell-type composition (partial correlation). */
+    composition_adjusted?: boolean;
+    n_covariates?: number;
   };
   points: { cell_id: string; x: number; y: number; cluster: string }[];
 }
@@ -68,6 +72,7 @@ export interface PairScatterData {
     FormsModule,
     MatButtonModule,
     MatButtonToggleModule,
+    MatCheckboxModule,
     MatIconModule,
     MatTooltipModule,
     MatProgressSpinnerModule,
@@ -86,6 +91,8 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   @Output() syncCompareRequested = new EventEmitter<{ featA: SpatialFeature; featB: SpatialFeature }>();
   @Output() applyBivariateColorRequested = new EventEmitter<{ featA: SpatialFeature; featB: SpatialFeature; enabled?: boolean }>();
   @Output() cellSelected = new EventEmitter<string>();
+  /** Scatterplot point under the mouse (cell id), or null when the mouse leaves it: the parent previews the cell's frame on the map. */
+  @Output() cellHovered = new EventEmitter<string | null>();
 
   /** Whether the real map is currently bivariately colored. Owned by the parent (it also turns off
    * when the user colors by something else), so the button label can't go stale. */
@@ -95,10 +102,25 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   @ViewChild('scatterplotContainer', { static: false }) scatterplotContainer?: ElementRef<HTMLDivElement>;
 
   metricMode: 'pearson' | 'moran' = 'pearson';
+  /** Regress the cell-type composition out of every feature (partial correlation) before the matrix
+   * and the pair statistics are computed. Only offered when the dataset has a composition table. */
+  adjustComposition = false;
+  /** Regress the sequencing depth (n_counts / n_genes, counts on a log10 scale) out of every feature,
+   * the same way as the composition. Both can be on at once; then one design holds both. Only
+   * offered when the dataset carries a depth column. */
+  adjustDepth = false;
+  /** `adjustment` block of the matrix response: availability, table, covariates, dropped features. */
+  adjustment: {
+    available: boolean; applied: boolean; table: string | null;
+    depth_available?: boolean; depth_applied?: boolean; depth_columns?: string[];
+    n_covariates?: number; dropped: string[];
+  } | null = null;
   isLoadingMatrix = false;
   matrixData: any = null;
   matrixError = '';
   features: SpatialFeature[] = [];
+  /** Shown instead of the pair detail when the selected pair could not be kept after a reload. */
+  selectionNote = '';
 
   // Which features are in the heatmap: the dataset's feature categories (the backend shows the most
   // variable `perCategory` of each), plus whatever the user added through the search box.
@@ -118,6 +140,9 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   /** "i|j" -> reason, for the dependent pairs the backend reports. */
   private dependentPairs = new Map<string, string>();
 
+  /** Re-fits the scatter when its box changes size: Plotly's `responsive` only follows window resizes,
+   * not the box narrowing because the Live Correlation drawer opened beside the tabs. */
+  private scatterResizeObserver?: ResizeObserver;
   private matrixSubscription?: Subscription;
   private featureSearchSubscription?: Subscription;
   private matrixRequestId = 0;
@@ -225,6 +250,7 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
   }
 
   ngOnDestroy(): void {
+    this.scatterResizeObserver?.disconnect();
     this.matrixSubscription?.unsubscribe();
     this.featureSearchSubscription?.unsubscribe();
   }
@@ -235,6 +261,9 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
       this.addedFeatures = [];
       this.categories = [];
       this.categoryOverride = {};
+      this.adjustComposition = false;
+      this.adjustDepth = false;
+      this.adjustment = null;
       this.featureSearchQuery = '';
       this.featureSuggestions = [];
       this.featureSearchError = '';
@@ -243,21 +272,34 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
       this.featureSearchRequestId++;
       this.isSearchingFeatures = false;
 
-      this.loadCorrelationMatrix();
+      this.selectedPairIndices = null;
+      this.selectedFeatureA = null;
+      this.selectedFeatureB = null;
+      this.loadCorrelationMatrix(false);
     }
   }
 
-  loadCorrelationMatrix(): void {
+  /** Reload the matrix. The selected pair is kept (looked up again by feature id in the new matrix and its
+   * scatter reloaded) so that changing the adjustment, the categories or the added features does not
+   * lose the comparison the user is looking at; `keepSelection = false` (dataset change) drops it. */
+  loadCorrelationMatrix(keepSelection = true): void {
     this.matrixSubscription?.unsubscribe();
     const requestId = ++this.matrixRequestId;
 
+    const keep = keepSelection && this.selectedFeatureA && this.selectedFeatureB
+      ? { a: this.selectedFeatureA, b: this.selectedFeatureB } : null;
+
     this.matrixData = null;
     this.features = [];
-    this.selectedPairIndices = null;
-    this.selectedFeatureA = null;
-    this.selectedFeatureB = null;
+    if (!keep) {
+      this.selectedPairIndices = null;
+      this.selectedFeatureA = null;
+      this.selectedFeatureB = null;
+    }
     this.pairScatterData = null;
+    this.isLoadingScatter = !!keep;
     this.matrixError = '';
+    this.selectionNote = '';
 
     if (!this.datasetId) {
       this.isLoadingMatrix = false;
@@ -268,6 +310,8 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     const datasetId = this.datasetId;
 
     let params = new HttpParams().set('per_category', String(this.perCategory));
+    if (this.adjustComposition) params = params.set('adjust_composition', 'true');
+    if (this.adjustDepth) params = params.set('adjust_depth', 'true');
 
     for (const hit of this.addedFeatures) {
       params = params.append('features', hit.id);
@@ -296,11 +340,13 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
         this.matrixData = res;
         this.features = res.features || [];
         this.categories = res.categories || [];
+        this.adjustment = res.adjustment ?? null;
         this.perCategory = res.per_category ?? this.perCategory;
         this.dependentPairs = new Map(
           (res.circularity_pairs || []).map((p: [number, number, string]) => [`${p[0]}|${p[1]}`, p[2]] as [string, string])
         );
         this.isLoadingMatrix = false;
+        if (keep) this.restoreSelection(keep.a, keep.b);
 
         setTimeout(() => {
           if (requestId === this.matrixRequestId) {
@@ -314,10 +360,54 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
         console.error('Failed to load spatial correlation matrix:', err);
 
         this.matrixError = describeApiError(err, "Can't compute the correlation matrix for this dataset");
+        this.isLoadingScatter = false;
+        this.selectedPairIndices = null;
+        this.selectedFeatureA = null;
+        this.selectedFeatureB = null;
 
         this.isLoadingMatrix = false;
       }
     });
+  }
+
+  /** Re-select the previously selected pair in the freshly loaded matrix; say so when one of its
+   * features is no longer in it (e.g. a cell-type column after adjusting for composition). */
+  private restoreSelection(a: SpatialFeature, b: SpatialFeature): void {
+    const i = this.features.findIndex(f => f.id === a.id);
+    const j = this.features.findIndex(f => f.id === b.id);
+    if (i < 0 || j < 0) {
+      this.isLoadingScatter = false;
+      this.selectedPairIndices = null;
+      this.selectedFeatureA = null;
+      this.selectedFeatureB = null;
+      this.selectionNote = `"${a.name}" vs "${b.name}" is not in the new matrix` +
+        (this.adjustment?.applied || this.adjustment?.depth_applied
+          ? ' (the covariate columns themselves drop out when adjusting).' : '.');
+      return;
+    }
+    this.selectCell(i, j);
+  }
+
+  onAdjustChange(adjust: boolean): void {
+    if (this.isLoadingMatrix || adjust === this.adjustComposition) return;
+    this.adjustComposition = adjust;
+    this.loadCorrelationMatrix();
+  }
+
+  onAdjustDepthChange(adjust: boolean): void {
+    if (this.isLoadingMatrix || adjust === this.adjustDepth) return;
+    this.adjustDepth = adjust;
+    this.loadCorrelationMatrix();
+  }
+
+  /** The depth columns the backend adjusted for, for the note and the tooltip. */
+  get depthColumnList(): string {
+    return (this.adjustment?.depth_columns ?? []).join(', ');
+  }
+
+  /** Names of the features the adjustment left out, for the note under the toggle. */
+  get droppedByAdjustment(): string {
+    return (this.adjustment?.dropped ?? []).join(', ');
   }
 
   onMetricChange(mode: 'pearson' | 'moran'): void {
@@ -337,7 +427,10 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
 
     const names = this.features.map(f => f.name);
     const matrix = this.metricMode === 'pearson' ? this.matrixData.pearson_matrix : this.matrixData.moran_matrix;
-    const metricName = this.metricMode === 'pearson' ? 'Pearson r' : "Bivariate Moran's I";
+    const adj = this.adjustment?.applied || this.adjustment?.depth_applied;
+    const metricName = this.metricMode === 'pearson'
+      ? (adj ? 'Partial Pearson r' : 'Pearson r')
+      : (adj ? "Bivariate Moran's I (residuals)" : "Bivariate Moran's I");
     const indices = names.map((_, i) => i);
 
     // Hover: feature names come from customdata (axes are numeric, so duplicate names cannot merge);
@@ -461,7 +554,7 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     this.pairScatterData = null;
     this.scatterError = '';
 
-    const url = `/api/datasets/${encodeURIComponent(this.datasetId)}/spatial_correlation_pair?feature_id_a=${encodeURIComponent(featIdA)}&feature_id_b=${encodeURIComponent(featIdB)}`;
+    const url = `/api/datasets/${encodeURIComponent(this.datasetId)}/spatial_correlation_pair?feature_id_a=${encodeURIComponent(featIdA)}&feature_id_b=${encodeURIComponent(featIdB)}${this.adjustComposition ? '&adjust_composition=true' : ''}${this.adjustDepth ? '&adjust_depth=true' : ''}`;
 
     this.http.get<PairScatterData>(url, { withCredentials: true }).subscribe({
       next: (res) => {
@@ -552,7 +645,11 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     // Long obs names (e.g. "Obs: Histopath Overlap Infiltrating Tumor Grey Matter") as axis titles
     // pushed the plot out of its box: shorten them (full name on hover over the points) and size
     // to the container width.
-    const shortTitle = (name: string): string => (name.length > 38 ? name.slice(0, 37) + '…' : name);
+    const suffix = scatterData.stats.composition_adjusted ? ' (residual)' : '';
+    const shortTitle = (name: string): string => {
+      const full = name + suffix;
+      return full.length > 38 ? full.slice(0, 37) + '…' : full;
+    };
     const layout: Partial<Plotly.Layout> = {
       autosize: true,
       margin: { t: 20, l: 60, r: 20, b: 60 },
@@ -570,10 +667,22 @@ export class SpatialCorrelationPanelComponent implements OnDestroy, OnChanges {
     };
 
     Plotly.purge(container);
+    this.scatterResizeObserver?.disconnect();
+    if (typeof ResizeObserver !== 'undefined') {
+      this.scatterResizeObserver = new ResizeObserver(() => {
+        if (container.offsetWidth > 0) Plotly.Plots.resize(container);
+      });
+      this.scatterResizeObserver.observe(container);
+    }
     Plotly.newPlot(container, traces, layout, {
       responsive: true,
       displayModeBar: false
     }).then(() => {
+      (container as any).on('plotly_hover', (eventData: any) => {
+        const cd = eventData?.points?.[0]?.customdata;
+        if (cd !== undefined && cd !== null && cd !== '') this.cellHovered.emit(String(cd));
+      });
+      (container as any).on('plotly_unhover', () => this.cellHovered.emit(null));
       (container as any).on('plotly_click', (eventData: any) => {
         if (eventData && eventData.points && eventData.points.length > 0) {
           const pt = eventData.points[0];

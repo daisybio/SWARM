@@ -195,8 +195,8 @@ const FIELD_INFO: Record<string, string> = {
   n_genes_by_counts: 'Number of distinct genes detected with non-zero counts in this cell.',
   total_counts: 'Total number of UMI/read counts detected in this cell — a measure of sequencing depth.',
   log1p_total_counts: 'Natural log(1 + total counts) — a variance-stabilized version of sequencing depth, often used in QC plots.',
-  n_counts: 'Total UMI/read count for this cell (legacy naming, equivalent to total counts).',
-  n_genes: 'Number of genes detected in this cell (legacy naming, equivalent to n_genes_by_counts).',
+  n_counts: 'Total UMI counts in this spot/cell, before normalisation (its sequencing depth). Used by "Adjust for sequencing depth" in the Spatial Correlation tab.',
+  n_genes: 'Number of genes detected (non-zero counts) in this spot/cell, before normalisation. Used by "Adjust for sequencing depth" in the Spatial Correlation tab.',
   mt_frac: 'Fraction of total counts coming from mitochondrial genes. High values often indicate stressed or dying cells and are a standard QC filter.',
   pct_counts_mt: 'Percentage of total counts coming from mitochondrial genes. High values often indicate stressed or dying cells and are a standard QC filter.',
   pct_counts_in_top_50_genes: 'Percentage of this cell\'s total counts coming from just its top 50 most highly expressed genes. High values can indicate low library complexity.',
@@ -232,7 +232,7 @@ const FIELD_INFO: Record<string, string> = {
   '*_ontology_term_id': 'Machine-readable ontology term ID accompanying a human-readable metadata field, following the CELLxGENE schema.',
 
   uniform_density: 'Local cell density estimate using a uniform kernel over spatial neighbors, independent of expression.',
-  rna_count_based_density: 'Local cell density estimate weighted by each neighbor\'s total RNA counts, so highly-expressing neighbors contribute more.',
+  rna_count_based_density: 'Tangram density prior: this spot\'s share of the total normalised expression (its own normalised row sum, not a neighbourhood estimate). It tracks how many genes are detected in the spot (transcriptome complexity) but compresses the real sequencing depth about 35-fold; prefer n_counts / n_genes when present.',
 
   array_row: 'Row coordinate of this spot on the spatial capture array grid (e.g. a Visium slide), distinct from its physical pixel position.',
   array_col: 'Column coordinate of this spot on the spatial capture array grid (e.g. a Visium slide), distinct from its physical pixel position.',

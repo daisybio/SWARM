@@ -247,8 +247,8 @@
         <ul>
           <li><code>interval</code> (singular): interval boundaries, array of shape
             <code>(n_intervals - 1,)</code></li>
-          <li><code>occ</code>: 3D array of shape <code>(n_clusters, n_clusters, n_intervals)</code> (Make sure to
-            select the right <em>num_intervals</em> in Upload form)</li>
+          <li><code>occ</code>: 3D array of shape <code>(n_clusters, n_clusters, n_intervals)</code> (the number of
+            intervals is set when the scores are computed)</li>
         </ul>
       </li>
       <li><strong>Neighborhood enrichment</strong>: stored in <code>anndata.uns["'cluster'_nhood_enrichment"]</code>

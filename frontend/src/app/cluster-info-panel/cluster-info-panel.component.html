@@ -21,8 +21,8 @@
         <p><strong>Cluster ID:</strong> {{ clusterId }}</p>
       </div>
 
-      <!-- Hidden when the dataset has no cell-type column (e.g. no cell_type / tangram_ct / c2l_top_coarse). -->
-      <div class="cell-types" *ngIf="clusterCellTypes.length">
+      <!-- Hidden when the dataset has no cell-type column (e.g. no cell_type / tangram_ct / c2l_top_coarse) and nothing else to pick. -->
+      <div class="cell-types" *ngIf="clusterCellTypes.length || distributionChoices.length > 1">
         <h4 class="hx-title-with-info">
           Cell Type Distribution<span *ngIf="cellTypeProperty && cellTypeProperty !== 'cell_type'" class="cell-type-source"> ({{ cellTypeProperty }})</span>
           <button mat-icon-button type="button" class="hx-info-btn"
@@ -30,12 +30,20 @@
             <mat-icon>help_outline</mat-icon>
           </button>
         </h4>
+        <!-- Show the proportions of another category in this cluster. -->
+        <select *ngIf="distributionChoices.length > 1" class="distribution-select"
+          [id]="isCompare ? 'distribution-select-compare' : 'distribution-select'"
+          matTooltip="Show the proportions of another category in this cluster" matTooltipPosition="above"
+          [ngModel]="cellTypeProperty" (ngModelChange)="distributionPropertyChange.emit($event)">
+          <option *ngFor="let p of distributionChoices" [ngValue]="p">{{ p | translate | async }}</option>
+        </select>
         <div class="cell-type-item" *ngFor="let cellType of clusterCellTypes">
           <div class="cell-type-color" [style.background-color]="colorScale(cellType.type)"></div>
           <span>{{ cellType.type }}: {{ cellType.count }} ({{
             cellType.percentage
             }}%)</span>
         </div>
+        <p class="distribution-empty" *ngIf="!clusterCellTypes.length">No values of this category in the cluster.</p>
       </div>
 
       <div class="cluster-centrality" *ngIf="isLeidenView">

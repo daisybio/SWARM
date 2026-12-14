@@ -13,12 +13,14 @@ import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
+import { MatButtonToggleModule } from '@angular/material/button-toggle';
+import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import * as Plotly from 'plotly.js-dist-min';
 import * as d3 from 'd3';
 import { extendedPalette, LEIDEN_CLUSTER_PALETTE } from '../categorical-palette';
-import { describeApiError, isExplanatoryApiError } from '../api-error';
+import { apiErrorDetail, describeApiError, isExplanatoryApiError } from '../api-error';
 import { CellFeature } from '../hexagon-view/cell-feature.types';
 
 export interface SpatialFeatureRef {
@@ -33,6 +35,8 @@ export interface SpatialFeatureRef {
     CommonModule,
     MatIconModule,
     MatButtonModule,
+    MatButtonToggleModule,
+    MatCheckboxModule,
     MatTooltipModule,
     MatProgressSpinnerModule
   ],
@@ -55,6 +59,8 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
   @Input() features: CellFeature[] = [];
 
   @Output() cellSelected = new EventEmitter<string>();
+  /** Scatterplot point under the mouse (cell id), or null when the mouse leaves it: the parent previews the cell's frame on the map. */
+  @Output() cellHovered = new EventEmitter<string | null>();
   @Output() drawerClosed = new EventEmitter<void>();
   /** True while the main map is currently coloured with this drawer's bivariate blend. */
   @Input() isOnMainMap: boolean = false;
@@ -76,6 +82,40 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
   @ViewChild('drawerScatterContainer') scatterContainer!: ElementRef<HTMLDivElement>;
   @ViewChild('bivariateMapContainer') bivariateMapContainer?: ElementRef<HTMLDivElement>;
   @ViewChild('bivariateLegendCanvas') bivariateLegendCanvas?: ElementRef<HTMLCanvasElement>;
+
+  /** Which statistic is shown first and highlighted (both are always shown). */
+  public metricMode: 'pearson' | 'moran' = 'pearson';
+  /** Regress the cell-type composition out of both features first (partial correlation); the
+   * composition table of the main dataset is used. */
+  public adjustComposition: boolean = false;
+  /** Whether the dataset has a composition table to adjust for; null until the first answer. */
+  public compositionAvailable: boolean | null = null;
+  /** Regress the sequencing depth (n_counts / n_genes) out of both features first; combines with
+   * the composition adjustment into one design. */
+  public adjustDepth: boolean = false;
+  /** Whether the dataset carries a depth column; null until the first answer. */
+  public depthAvailable: boolean | null = null;
+
+  public get isAdjusted(): boolean {
+    return !!(this.scatterData?.stats?.composition_adjusted || this.scatterData?.stats?.depth_adjusted);
+  }
+
+  /** The depth columns the backend adjusted for, for the stats note. */
+  public get depthColumnList(): string {
+    return (this.scatterData?.stats?.depth_columns ?? []).join(', ');
+  }
+
+  public onAdjustChange(checked: boolean): void {
+    if (checked === this.adjustComposition) return;
+    this.adjustComposition = checked;
+    this.loadCorrelationData();
+  }
+
+  public onAdjustDepthChange(checked: boolean): void {
+    if (checked === this.adjustDepth) return;
+    this.adjustDepth = checked;
+    this.loadCorrelationData();
+  }
 
   public isCollapsed: boolean = false;
   public isLoading: boolean = false;
@@ -178,6 +218,8 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
     if (this.datasetIdCompare && this.datasetIdCompare !== this.datasetId) {
       url += `&dataset_id_b=${encodeURIComponent(this.datasetIdCompare)}`;
     }
+    if (this.adjustComposition) url += '&adjust_composition=true';
+    if (this.adjustDepth) url += '&adjust_depth=true';
 
     if (this.currentFetchSub) {
       this.currentFetchSub.unsubscribe();
@@ -187,6 +229,8 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
       next: (res) => {
         this.isLoading = false;
         this.scatterData = res;
+        this.compositionAvailable = !!res?.stats?.composition_table;
+        this.depthAvailable = !!res?.stats?.depth_available;
         // Pair changed while shown on the main map: keep the main map in step with the drawer.
         if (this.isOnMainMap && this.featureA && this.featureB) {
           this.showOnMainMapRequested.emit({
@@ -210,6 +254,14 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
         this.errorMsg = describeApiError(err, "Can't correlate the selected pair");
         // e.g. 422 feature_constant: the request was fine, the pair just has no correlation.
         this.errorIsInfo = isExplanatoryApiError(err);
+        if (apiErrorDetail(err)?.['code'] === 'no_composition') {
+          this.compositionAvailable = false;
+          this.adjustComposition = false;
+        }
+        if (apiErrorDetail(err)?.['code'] === 'no_depth') {
+          this.depthAvailable = false;
+          this.adjustDepth = false;
+        }
         console.error('Failed to load drawer scatter data:', err);
       }
     });
@@ -284,12 +336,12 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
       height: 220,
       showlegend: false,
       xaxis: {
-        title: { text: this.nameA || 'Map 1 (Left)', font: { size: 10 } },
+        title: { text: (this.nameA || 'Map 1 (Left)') + (stats.composition_adjusted ? ' (residual)' : ''), font: { size: 10 } },
         automargin: true,
         tickfont: { size: 9 }
       },
       yaxis: {
-        title: { text: this.nameB || 'Map 2 (Right)', font: { size: 10 } },
+        title: { text: (this.nameB || 'Map 2 (Right)') + (stats.composition_adjusted ? ' (residual)' : ''), font: { size: 10 } },
         automargin: true,
         tickfont: { size: 9 }
       }
@@ -310,6 +362,11 @@ export class LiveCorrelationDrawerComponent implements OnChanges, OnDestroy {
       responsive: true,
       displayModeBar: false
     }).then(() => {
+      (container as any).on('plotly_hover', (eventData: any) => {
+        const cd = eventData?.points?.[0]?.customdata;
+        if (cd !== undefined && cd !== null && cd !== '') this.cellHovered.emit(String(cd));
+      });
+      (container as any).on('plotly_unhover', () => this.cellHovered.emit(null));
       (container as any).on('plotly_click', (eventData: any) => {
         if (eventData && eventData.points && eventData.points.length > 0) {
           const pt = eventData.points[0];

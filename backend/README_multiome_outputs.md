@@ -1,5 +1,10 @@
 # Multiome Pipeline – Output Files
 
+> Outputs of the former server-side upload (removed; see the git tag `legacy-upload`). Datasets it made
+> can still be registered from `uploads/`, and on-demand footprinting (`/api/compute_footprint`)
+> needs their `spot_obj_footprints.rds` and `dissociated_obj_footprints.rds`. Uploads now take
+> swarm_nextflow results instead (`pipeline_upload.py`).
+
 All outputs are written inside the job output directory:
 
 ```

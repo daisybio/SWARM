@@ -399,11 +399,9 @@
   margin-top: 4px;
   position: relative;
 
-  &.compare-controls {
-    width: 100%;
-    max-width: none;
-  }
-
+  // Compare mode keeps the same 480px as the map. `width: 100%` here used to be resolved against a
+  // column that sizes itself from its widest child, so with three fields the controls grew past the
+  // map and the column centred the (narrower) map inside it, shifting it right of the main view's.
   .toggles-row {
     display: flex;
     align-items: center;
@@ -483,6 +481,10 @@
     flex: 1 1 0;
     min-width: 0;
 
+    &.outline-by-field {
+      flex: 0 1 26%;
+    }
+
     .mat-mdc-form-field {
       flex: 1 1 0;
       min-width: 0;
@@ -499,16 +501,68 @@
     --mat-form-field-filled-with-label-container-padding-top: 14px;
     --mat-form-field-filled-with-label-container-padding-bottom: 4px;
 
-    .mdc-text-field--filled {
+    ::ng-deep .mdc-text-field--filled {
       height: 44px;
     }
 
-    .mat-mdc-floating-label {
-      font-size: 0.7rem !important;
+    // Narrower inner padding; the "?" sits in the top-right corner of the field and the dropdown arrow below it.
+    ::ng-deep .mat-mdc-text-field-wrapper,
+    ::ng-deep .mdc-text-field--filled {
+      padding-left: 8px;
+      padding-right: 20px;
+      position: relative;
     }
 
-    .mat-mdc-select-value-text, .mat-mdc-select-placeholder {
-      font-size: 0.82rem;
+    ::ng-deep .mat-mdc-floating-label {
+      font-size: 0.67rem !important;
+      left: 8px !important;
+    }
+
+    ::ng-deep .mat-mdc-select-value-text,
+    ::ng-deep .mat-mdc-select-placeholder {
+      font-size: 0.77rem;
+    }
+
+    // Material makes the select (and the infix) `position: relative`, which would make the arrow's
+    // right/bottom relative to the text area instead of the whole field. Letting them be static anchors
+    // the arrow to the field's own bottom-right corner, directly under the "?" in the top-right corner.
+    ::ng-deep .mat-mdc-form-field-infix,
+    ::ng-deep .mat-mdc-select,
+    ::ng-deep .mat-mdc-select-trigger {
+      position: static;
+    }
+
+    ::ng-deep .mat-mdc-select-arrow-wrapper {
+      position: absolute;
+      right: 4px;
+      bottom: 7px;
+      width: 14px;
+      height: 14px;
+      transform: scale(0.8);
+    }
+
+    ::ng-deep .mat-mdc-form-field-icon-suffix {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      padding: 0 !important;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .in-field-help {
+      width: 18px !important;
+      height: 18px !important;
+      min-width: 18px !important;
+      min-height: 18px !important;
+      line-height: 18px !important;
+
+      mat-icon {
+        font-size: 14px !important;
+        width: 14px !important;
+        height: 14px !important;
+        line-height: 14px !important;
+      }
     }
   }
 }
@@ -574,6 +628,21 @@
       max-width: 200px;
     }
 
+    // These compact-mode caps (240px panel, 140px label, vh-based list height) are defaults. They
+    // come later in the file with the same specificity as `.user-resized` above, so without this
+    // block they won and a legend the user had dragged larger kept clipping its labels with "...".
+    &.user-resized {
+      max-width: calc(100% - 16px);
+
+      .legend-categorical-container {
+        max-height: none;
+
+        .legend-category-item .category-label {
+          max-width: none;
+        }
+      }
+    }
+
     .legend-header {
       margin-bottom: 4px;
       padding-bottom: 3px;
@@ -635,9 +704,30 @@
     gap: 10px;
 
     .mat-mdc-form-field {
-      font-size: 0.82rem;
+      font-size: 0.77rem;
       min-width: 0;
       max-width: none;
     }
   }
+}
+
+.outline-warning { color: #b26a00; font-size: 0.7rem; }
+
+// The outline legend sits in the top right corner (the colour legend is top left) and is not resizable.
+.map-legend-overlay.outline-legend-overlay {
+  // Starts in the top right corner (the component sets `left` once it knows its width); resizable like the colour legend.
+  left: auto;
+  right: 14px;
+  max-width: 220px;
+
+  &.user-resized {
+    max-width: calc(100% - 28px);
+    .legend-categorical-container { max-height: none; }
+  }
+}
+
+// Selected entry of the outline legend.
+.outline-legend-overlay .legend-category-item.selected {
+  background: rgba(255, 152, 0, 0.18);
+  font-weight: 700;
 }

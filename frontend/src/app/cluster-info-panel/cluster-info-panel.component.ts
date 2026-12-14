@@ -1,6 +1,7 @@
 import { Component, EventEmitter, Input, Output } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { TranslatePipe } from '../translate.pipe';
 import * as Plotly from 'plotly.js-dist-min';
 
 export interface ClusterCellTypeCount {
@@ -36,7 +37,7 @@ import { InfoService } from '../info.service';
 @Component({
   selector: 'app-cluster-info-panel',
   standalone: true,
-  imports: [CommonModule, FormsModule, MatIconModule, MatButtonModule, MatTooltipModule],
+  imports: [CommonModule, FormsModule, MatIconModule, MatButtonModule, MatTooltipModule, TranslatePipe],
   templateUrl: './cluster-info-panel.component.html',
   styleUrls: ['./cluster-info-panel.component.scss'],
 })
@@ -63,6 +64,16 @@ export class ClusterInfoPanelComponent {
   @Input() clusterCellTypes: ClusterCellTypeCount[] = [];
   /** The column the distribution comes from (cell_type, c2l_top_coarse, ...); shown next to the title. */
   @Input() cellTypeProperty = '';
+  /** Columns the distribution box can show (the categorical ones); the box gets a dropdown when there is more than one. */
+  @Input() distributionOptions: string[] = [];
+  /** Emits the column the user picks in the distribution dropdown; the parent recomputes the distribution. */
+  @Output() distributionPropertyChange = new EventEmitter<string>();
+
+  /** The dropdown's options: the offered columns, plus the one shown now if it is not among them. */
+  get distributionChoices(): string[] {
+    const opts = (this.distributionOptions ?? []).filter((p) => !/_ontology_term_id$/.test(p));
+    return this.cellTypeProperty && !opts.includes(this.cellTypeProperty) ? [this.cellTypeProperty, ...opts] : opts;
+  }
   @Input() clusterCentralityAvg: ClusterCentralityAvg = {
     degree_centrality: 0,
     average_clustering: 0,

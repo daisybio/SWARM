@@ -604,6 +604,115 @@ def build_spatial_weight_matrix(adata_or_coords: Any, k: int = DEFAULT_SPATIAL_K
     return W
 
 
+# ---------------------------------------------------------------------------------------------
+# Adjustment for cell-type composition. Most per-spot scores are spatially structured mainly
+# because the cell-type mix changes across the tissue, so a raw correlation of two scores often
+# restates "both follow the same cell type". The optional adjustment regresses the cell-type
+# abundances (and an intercept) out of both features and correlates the residuals (partial
+# correlation given composition).
+# ---------------------------------------------------------------------------------------------
+
+# obsm tables that hold per-spot cell-type abundances / proportions, in order of preference.
+_COMPOSITION_KEYS = (
+    "celltype_scores", "tangram_ct_pred", "cell_type_scores", "celltype_proportions",
+    "cell_type_proportions", "cell2location_abundance", "stereoscope_proportions",
+)
+# a residual with less than this fraction of the feature's own spread counts as "explained by composition"
+_COMPOSITION_RESIDUAL_TOL = 1e-6
+
+# obs columns that measure how much was sequenced in a spot, in order of preference. The first two
+# groups are real library size / detected genes (written by backend/scripts/backfill_depth_columns.py
+# or by the pipeline); `rna_count_based_density` is the fallback for datasets that only carry
+# Tangram's density prior, which ranks with depth but is computed from the normalised matrix.
+_DEPTH_KEYS = (
+    "n_counts", "total_counts", "nCount_RNA", "n_umi", "n_genes", "n_genes_by_counts",
+    "nFeature_RNA", "rna_count_based_density",
+)
+# depth columns entering the design on a log10 scale (counts span orders of magnitude)
+_DEPTH_LOG_KEYS = ("n_counts", "total_counts", "nCount_RNA", "n_umi")
+# at most this many depth columns are used, in _DEPTH_KEYS order (one size + one detection measure)
+_MAX_DEPTH_COVARIATES = 2
+
+
+def find_composition_table(adata: sc.AnnData) -> Optional[str]:
+    """obsm key of the dataset's cell-type composition table (>= 2 numeric columns), or None."""
+    for key in _COMPOSITION_KEYS:
+        if key not in adata.obsm:
+            continue
+        table = adata.obsm[key]
+        if isinstance(table, pd.DataFrame):
+            ok = table.shape[1] >= 2 and all(pd.api.types.is_numeric_dtype(t) for t in table.dtypes)
+        else:
+            ok = (not sparse.issparse(table) and getattr(table, "ndim", 0) == 2 and table.shape[1] >= 2
+                  and np.issubdtype(table.dtype, np.number))
+        if ok:
+            return key
+    return None
+
+
+def find_depth_columns(adata: sc.AnnData) -> List[str]:
+    """obs columns describing the sequencing depth / detection of a spot (at most
+    `_MAX_DEPTH_COVARIATES`, in `_DEPTH_KEYS` order), or []."""
+    found: List[str] = []
+    for key in _DEPTH_KEYS:
+        if key not in adata.obs.columns or not pd.api.types.is_numeric_dtype(adata.obs[key]):
+            continue
+        values = pd.to_numeric(adata.obs[key], errors="coerce")
+        if values.notna().sum() < 2 or float(np.nanvar(values.to_numpy(dtype=np.float64))) <= 1e-12:
+            continue
+        found.append(key)
+        if len(found) >= _MAX_DEPTH_COVARIATES:
+            break
+    return found
+
+
+def _depth_matrix(adata: sc.AnnData, columns: List[str], rows: Optional[np.ndarray] = None) -> np.ndarray:
+    """The depth columns as a design block; count-like columns enter as log10(1 + x)."""
+    blocks = []
+    for col in columns:
+        v = pd.to_numeric(adata.obs[col], errors="coerce").to_numpy(dtype=np.float64)
+        v = np.nan_to_num(v, nan=float(np.nanmedian(v)) if np.isfinite(np.nanmedian(v)) else 0.0,
+                          posinf=0.0, neginf=0.0)
+        if col in _DEPTH_LOG_KEYS:
+            v = np.log10(np.clip(v, 0.0, None) + 1.0)
+        blocks.append(v[rows] if rows is not None else v)
+    return np.column_stack(blocks)
+
+
+def adjustment_basis(
+    adata: sc.AnnData,
+    composition_key: Optional[str] = None,
+    depth_columns: Optional[List[str]] = None,
+    rows: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Orthonormal basis Q (n_spots x rank) of [1, composition?, depth?]. Compositions sum to 1 per
+    spot, so the design is rank deficient; the SVD keeps only the independent directions."""
+    n = adata.n_obs if rows is None else len(rows)
+    blocks = [np.ones((n, 1))]
+    if composition_key is not None:
+        table = adata.obsm[composition_key]
+        C = np.asarray(table.to_numpy() if isinstance(table, pd.DataFrame) else table, dtype=np.float64)
+        C = np.nan_to_num(C, nan=0.0, posinf=0.0, neginf=0.0)
+        blocks.append(C[rows] if rows is not None else C)
+    if depth_columns:
+        blocks.append(_depth_matrix(adata, depth_columns, rows))
+    X = np.column_stack(blocks)
+    U, s, _ = np.linalg.svd(X, full_matrices=False)
+    keep = s > s[0] * 1e-8
+    return U[:, keep]
+
+
+def composition_basis(adata: sc.AnnData, key: str, rows: Optional[np.ndarray] = None) -> np.ndarray:
+    """Orthonormal basis of [1, composition] (kept for callers that only adjust for composition)."""
+    return adjustment_basis(adata, composition_key=key, rows=rows)
+
+
+def residualise(Q: np.ndarray, V: np.ndarray) -> np.ndarray:
+    """Remove the part of V (spots on the last axis) that lies in the span of Q."""
+    V = np.asarray(V, dtype=np.float64)
+    return V - (V @ Q) @ Q.T
+
+
 def compute_bivariate_morans_i(x: np.ndarray, y: np.ndarray, W: sparse.csr_matrix) -> float:
     """Computes Bivariate Moran's I (I_xy) for two spatial vectors x and y."""
     std_x = np.std(x)
@@ -653,9 +762,19 @@ def compute_spatial_correlation_matrix(
     extra_features: Optional[List[str]] = None,
     categories: Optional[List[str]] = None,
     per_category: int = DEFAULT_PER_CATEGORY,
+    adjust_composition: bool = False,
+    adjust_depth: bool = False,
 ) -> Dict[str, Any]:
     """
     Pairwise Pearson / bivariate Moran's I matrices over a selection of the dataset's features.
+
+    With `adjust_composition` the cell-type abundances (find_composition_table) and an intercept are
+    regressed out of every feature first, so both matrices describe the residuals (partial
+    correlation given composition). With `adjust_depth` the same is done for the dataset's
+    sequencing-depth columns (find_depth_columns: library size and/or detected genes, counts on a
+    log10 scale); the two can be combined, and then one design holds both. The covariate columns
+    themselves, and any feature the covariates explain completely, are left out (listed under
+    "adjustment"."dropped").
 
     The selection is every category of the feature catalogue (obs attributes, genes, cell-type
     abundances, pathways, TF scores of every method, ChromVAR motifs, ligand-receptor scores, ...)
@@ -668,6 +787,18 @@ def compute_spatial_correlation_matrix(
     features = catalog.features
     n_obs = adata.n_obs
     per_category = int(min(max(per_category, 3), MAX_PER_CATEGORY))
+    composition_key = find_composition_table(adata)
+    depth_cols = find_depth_columns(adata)
+    if adjust_composition and composition_key is None:
+        raise CorrelationError(
+            "no_composition",
+            "This dataset has no cell-type composition table to adjust for.", 422,
+        )
+    if adjust_depth and not depth_cols:
+        raise CorrelationError(
+            "no_depth",
+            "This dataset has no sequencing-depth column (n_counts / n_genes) to adjust for.", 422,
+        )
 
     requested = [f"gene_expression::{g}" for g in dict.fromkeys(selected_genes or [])]
     requested += [f for f in dict.fromkeys(extra_features or []) if f not in requested]
@@ -691,11 +822,38 @@ def compute_spatial_correlation_matrix(
         feat_list.append(info)
         vectors.append(vec)
 
+    dropped: List[str] = []
+    n_covariates = 0
+    if (adjust_composition or adjust_depth) and feat_list:
+        Q = adjustment_basis(adata, composition_key if adjust_composition else None,
+                             depth_cols if adjust_depth else None)
+        n_covariates = Q.shape[1] - 1
+        V = np.vstack(vectors).astype(np.float64)
+        spread = V.std(axis=1)
+        R = residualise(Q, V)
+        kept: List[int] = []
+        for i, info in enumerate(feat_list):
+            is_covariate = (adjust_composition and info.get("obsm_key") == composition_key) or (
+                adjust_depth and info.get("obs_col") in depth_cols)
+            explained = not (R[i].std() > _COMPOSITION_RESIDUAL_TOL * max(spread[i], 1e-12))
+            if is_covariate or explained:
+                dropped.append(info["name"])
+            else:
+                kept.append(i)
+        feat_list = [feat_list[i] for i in kept]
+        vectors = [R[i] for i in kept]
+        del V, R
+
     n_feats = len(feat_list)
     if n_feats == 0:
         return {
             "features": [], "pearson_matrix": [], "moran_matrix": [], "circularity_pairs": [],
             "categories": category_summary, "per_category": per_category, "max_features": max_features,
+            "adjustment": {
+                "available": composition_key is not None, "applied": False, "table": composition_key,
+                "depth_available": bool(depth_cols), "depth_applied": False, "depth_columns": depth_cols,
+                "dropped": [],
+            },
         }
 
     # Group by category (display order), keeping the variance order inside each category.
@@ -772,6 +930,13 @@ def compute_spatial_correlation_matrix(
         "categories": category_summary,
         "per_category": per_category,
         "max_features": max_features,
+        "adjustment": {
+            "available": composition_key is not None, "applied": bool(adjust_composition),
+            "table": composition_key,
+            "depth_available": bool(depth_cols), "depth_applied": bool(adjust_depth),
+            "depth_columns": depth_cols if adjust_depth else [],
+            "n_covariates": n_covariates, "dropped": dropped,
+        },
     }
 
 
@@ -1093,9 +1258,19 @@ def get_pair_scatter_data(
     feature_id_a: str,
     feature_id_b: str,
     adata_b: Optional[sc.AnnData] = None,
+    adjust_composition: bool = False,
+    adjust_depth: bool = False,
 ) -> Dict[str, Any]:
     """
     Computes cell-by-cell scatterplot vectors and regression stats for a selected pair of features.
+
+    With `adjust_composition` both features are first residualised on the cell-type abundances of
+    `adata` (and an intercept): the points, the trend line and every statistic then describe the
+    partial association given composition. `adjust_depth` does the same for the sequencing-depth
+    columns (find_depth_columns), and the two combine into one design. Pearson's p uses n - 2 - k
+    degrees of freedom (k = number of covariates) and, like the unadjusted p, ignores spatial
+    autocorrelation; Spearman's rho becomes the partial Spearman correlation (ranks, then the same
+    residualisation).
 
     `adata_b` is the compare-view dataset when the Live Correlation drawer's two features come from
     different datasets (e.g. main map vs. compare map showing separate builtin/uploaded datasets).
@@ -1161,11 +1336,55 @@ def get_pair_scatter_data(
                 422, side=side, feature_id=feat["id"], name=feat["name"],
             )
 
+    composition_key = find_composition_table(adata)
+    depth_cols = find_depth_columns(adata)
+    adjusted = bool(adjust_composition or adjust_depth)
+    n_covariates = 0
+    if adjust_composition and composition_key is None:
+        raise CorrelationError("no_composition", "This dataset has no cell-type composition table to adjust for.", 422)
+    if adjust_depth and not depth_cols:
+        raise CorrelationError("no_depth", "This dataset has no sequencing-depth column (n_counts / n_genes) to adjust for.", 422)
+    if adjusted:
+        what = " and ".join(([f"the cell-type composition ({composition_key})"] if adjust_composition else [])
+                            + ([f"the sequencing depth ({', '.join(depth_cols)})"] if adjust_depth else []))
+        Q = adjustment_basis(adata, composition_key if adjust_composition else None,
+                             depth_cols if adjust_depth else None, idx_a)
+        n_covariates = Q.shape[1] - 1
+        raw_a, raw_b = vec_a, vec_b
+        vec_a, vec_b = residualise(Q, vec_a), residualise(Q, vec_b)
+        for side, feat, raw, res in (("a", feat_a, raw_a, vec_a), ("b", feat_b, raw_b, vec_b)):
+            is_covariate = (adjust_composition and feat.get("obsm_key") == composition_key) or (
+                adjust_depth and feat.get("obs_col") in depth_cols)
+            if is_covariate or not (res.std() > _COMPOSITION_RESIDUAL_TOL * max(raw.std(), 1e-12)):
+                raise CorrelationError(
+                    "feature_explained_by_composition",
+                    f"Feature '{feat['name']}' is fully explained by {what}, so nothing is left to correlate after adjusting.",
+                    422, side=side, feature_id=feat["id"], name=feat["name"],
+                )
+
     if np.std(vec_a) > 0 and np.std(vec_b) > 0:
-        r, p_val = stats.pearsonr(vec_a, vec_b)
-        rho, rho_p = stats.spearmanr(vec_a, vec_b)
-        slope, intercept, r_val, p_val_ols, std_err = stats.linregress(vec_a, vec_b)
-        r2 = float(r_val ** 2)
+        if adjusted:
+            dof = max(len(vec_a) - 2 - n_covariates, 1)
+
+            def _partial_p(rv: float) -> float:
+                rv = float(np.clip(rv, -1.0, 1.0))
+                if abs(rv) >= 1.0:
+                    return 0.0
+                return float(2 * stats.t.sf(abs(rv) * np.sqrt(dof / (1 - rv ** 2)), dof))
+
+            r = float(np.corrcoef(vec_a, vec_b)[0, 1])
+            p_val = _partial_p(r)
+            ra = residualise(Q, stats.rankdata(raw_a))
+            rb = residualise(Q, stats.rankdata(raw_b))
+            rho = float(np.corrcoef(ra, rb)[0, 1]) if ra.std() > 0 and rb.std() > 0 else 0.0
+            rho_p = _partial_p(rho)
+            slope, intercept, r_val, p_val_ols, std_err = stats.linregress(vec_a, vec_b)
+            r2 = float(r_val ** 2)
+        else:
+            r, p_val = stats.pearsonr(vec_a, vec_b)
+            rho, rho_p = stats.spearmanr(vec_a, vec_b)
+            slope, intercept, r_val, p_val_ols, std_err = stats.linregress(vec_a, vec_b)
+            r2 = float(r_val ** 2)
     else:
         r, p_val, rho, slope, intercept, r2 = 0.0, 1.0, 0.0, 0.0, 0.0, 0.0
 
@@ -1222,7 +1441,13 @@ def get_pair_scatter_data(
             "bivariate_moran_i": float(bivariate_i),
             "is_dependent": is_circ,
             "dependency_reason": reason,
-            "total_cells": int(N)
+            "total_cells": int(N),
+            "composition_adjusted": bool(adjust_composition),
+            "composition_table": composition_key,
+            "depth_adjusted": bool(adjust_depth),
+            "depth_columns": depth_cols if adjust_depth else [],
+            "depth_available": bool(depth_cols),
+            "n_covariates": int(n_covariates),
         },
         "points": points,
         "bivariate_coords": bivariate_coords

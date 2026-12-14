@@ -35,9 +35,9 @@
       <!-- Categorical Scale (Scrollable & Resizable) -->
       <div *ngIf="legendInfo.type === 'categorical'" class="legend-categorical-container">
         <div *ngFor="let item of legendInfo.items" class="legend-category-item" role="button" tabindex="0"
-          [title]="'Select a cell in ' + item.label" (click)="legendCategoryClicked.emit(item.label)"
-          (keydown.enter)="legendCategoryClicked.emit(item.label)"
-          (keydown.space)="$event.preventDefault(); legendCategoryClicked.emit(item.label)">
+          [title]="'Select a cell in ' + item.label" (click)="onLegendItemClick(item.label)"
+          (keydown.enter)="onLegendItemClick(item.label)"
+          (keydown.space)="$event.preventDefault(); onLegendItemClick(item.label)">
           <span class="category-color-swatch" [style.background-color]="item.color"></span>
           <span class="category-label">{{ item.label }}</span>
         </div>
@@ -62,6 +62,32 @@
     </div>
   </div>
 
+  <!-- Second legend: the colour of every outlined category ("Outline by"). Also drawn into SVG / PNG exports. -->
+  <div *ngIf="outlineLegend && outlineBy" #outlineLegendOverlay class="map-legend-overlay outline-legend-overlay" [class.compare-legend]="isCompare"
+    [class.collapsed]="isOutlineLegendCollapsed" [class.user-resized]="isOutlineLegendUserResized" cdkDrag cdkDragBoundary=".map-container-wrapper"
+    (wheel)="$event.stopPropagation()" (mousedown)="$event.stopPropagation()">
+    <div class="legend-header" cdkDragHandle (dblclick)="isOutlineLegendCollapsed = !isOutlineLegendCollapsed">
+      <mat-icon class="drag-handle-icon" matTooltip="Drag to move">drag_indicator</mat-icon>
+      <span class="legend-title">Outline: {{ outlineBy | translate | async }}</span>
+      <button type="button" class="legend-toggle-btn" (click)="isOutlineLegendCollapsed = !isOutlineLegendCollapsed"
+        [matTooltip]="isOutlineLegendCollapsed ? 'Expand legend' : 'Collapse legend'">
+        <mat-icon>{{ isOutlineLegendCollapsed ? 'expand_more' : 'expand_less' }}</mat-icon>
+      </button>
+    </div>
+    <div class="legend-body" *ngIf="!isOutlineLegendCollapsed">
+      <div class="legend-categorical-container">
+        <div *ngFor="let item of outlineLegend.items" class="legend-category-item" role="button" tabindex="0"
+          [class.selected]="item.label === selectedOutline" [title]="'Select the outline of ' + item.label"
+          (click)="onOutlineLegendClick(item.label)" (keydown.enter)="onOutlineLegendClick(item.label)"
+          (keydown.space)="$event.preventDefault(); onOutlineLegendClick(item.label)"
+          (mouseenter)="onOutlineLegendHover(item.label)" (mouseleave)="onOutlineLegendHover(null)">
+          <span class="category-color-swatch" [style.background-color]="item.color"></span>
+          <span class="category-label">{{ item.label }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div *ngIf="isLoadingMap" class="map-loading-overlay">
     <mat-progress-spinner mode="indeterminate" [diameter]="48" color="primary"
       [attr.aria-label]="isCompare ? 'Loading compare hexagon plot' : 'Loading hexagon plot'">
@@ -77,6 +103,15 @@
     </div>
     <div class="tooltip-sub-row" *ngIf="hoveredHexInfo.cluster !== undefined && selectedView !== 'leiden'">
       <span class="tooltip-sub">Cluster {{ hoveredHexInfo.cluster }}</span>
+    </div>
+  </div>
+
+  <!-- Outline hover: which category the line under the pointer belongs to -->
+  <div *ngIf="hoveredOutlineInfo && !hoveredHexInfo" class="map-hover-tooltip"
+    [style.left.px]="hoverTooltipPos.x" [style.top.px]="hoverTooltipPos.y">
+    <div class="tooltip-main-row">
+      <span class="tooltip-prop">{{ outlineBy | translate | async }}:</span>
+      <span class="tooltip-val">{{ hoveredOutlineInfo.value }}</span>
     </div>
   </div>
 </div>
@@ -95,13 +130,23 @@
             </mat-option>
           </mat-optgroup>
         </mat-select>
-      </mat-form-field>
-
-      <span style="min-width: 28px">
-        <button mat-icon-button type="button" class="hx-info-btn" *ngIf="!isCompare" matTooltip="Guided tour: choosing a view" matTooltipPosition="above" (click)="viewTutorialClicked.emit()">
+        <button matSuffix mat-icon-button type="button" class="hx-info-btn in-field-help" *ngIf="!isCompare" matTooltip="Guided tour: choosing a view" matTooltipPosition="above" (click)="$event.stopPropagation(); viewTutorialClicked.emit()">
           <mat-icon>help_outline</mat-icon>
         </button>
-      </span>
+      </mat-form-field>
+    </div>
+
+    <div class="field-with-info outline-by-field">
+      <mat-form-field appearance="fill" [id]="isCompare ? null : 'outline-by-property'">
+        <mat-label>Outline by</mat-label>
+        <mat-select [ngModel]="outlineBy" (ngModelChange)="onOutlineByChange($event)" [disabled]="isInitializing"
+          [matTooltip]="outlineWarning || 'Draw a line round the spots of each category of this property (categorical properties only).'"
+          matTooltipPosition="above">
+          <mat-option [value]="''">None</mat-option>
+          <mat-option *ngFor="let prop of outlineOptions" [value]="prop">{{ prop | translate | async }}</mat-option>
+        </mat-select>
+        <mat-hint *ngIf="outlineWarning" class="outline-warning">{{ outlineWarning }}</mat-hint>
+      </mat-form-field>
     </div>
 
     <div class="field-with-info">
@@ -127,11 +172,10 @@
             </mat-option>
           </mat-optgroup>
         </mat-select>
-      </mat-form-field>
-
-        <button mat-icon-button type="button" class="hx-info-btn" *ngIf="!isCompare" matTooltip="Guided tour: choosing a dataset" matTooltipPosition="above" (click)="datasetTutorialClicked.emit()">
+        <button matSuffix mat-icon-button type="button" class="hx-info-btn in-field-help" *ngIf="!isCompare" matTooltip="Guided tour: choosing a dataset" matTooltipPosition="above" (click)="$event.stopPropagation(); datasetTutorialClicked.emit()">
           <mat-icon>help_outline</mat-icon>
         </button>
+      </mat-form-field>
     </div>
   </div>
 </div>

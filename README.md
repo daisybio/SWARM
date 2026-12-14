@@ -36,6 +36,31 @@ OR use
 ```sh
 bash launch.sh
 ```
+## Uploading results
+
+SWARM shows the results of the SWARM Nextflow pipeline (swarm_nextflow), which does all
+computation. The pipeline writes one folder per sample and stage to
+`<outdir>/swarm_outputs/<sample>_<stage>/`: the AnnData, `hexagons.geojson`, `extra/`,
+`multiome/` and a `job_<sample>_<stage>_config.json`. In the web tool, **Upload results** takes
+such a folder, `swarm_outputs/` itself (several datasets at once), or a `.zip` / `.tar.gz` of
+them; each result folder becomes a dataset of your browser session. Limits per upload: 5000 MB
+as sent (`SWARM_MAX_UPLOAD_MB`, and `client_max_body_size` in `nginx.conf`), 20000 MB unpacked
+(`SWARM_MAX_UNPACKED_MB`) and 20000 files (`SWARM_MAX_UPLOAD_FILES`). An upload is seen only by
+the browser session that sent it.
+
+A result folder is also a built-in dataset as it is: move it into `backend/data/` on the server.
+`backend/scripts/to_pipeline_layout.py` gives an older, hand-built dataset folder the same format.
+At the start of a session, the tool asks which datasets to load (**Load datasets** in the top bar
+asks again): the built-in datasets, of which those listed in `DEFAULT_DATASETS` in
+`backend/main.py` are ticked, and your own uploads that are not loaded. `SWARM_REGISTRY=false`
+turns the question off: the backend then loads only the datasets in `DEFAULT_DATASETS`, for every
+session. `launch.sh` does that by default.
+
+The former upload form, which ran the analyses on the server, is kept at the git tag `legacy-upload`.
+CI builds Docker images for every pushed git tag and names them after it, in the registry
+namespace of the repository it runs in: `ghcr.io/<owner>/swarm-backend:<tag>` and
+`ghcr.io/<owner>/swarm-frontend:<tag>`.
+
 ## Format Requirements
 ### Visium
 
@@ -65,13 +90,13 @@ The web-tool is working with the anndata-format. This is a tutorial on how count
     - `closeness_centrality`
   - Leiden co-occurrence: stored in `anndata.uns["leiden_co_occurrence"]` as dictionary with entries:
     - `interval` (singular): interval boundaries, array of shape `(n_intervals - 1,)`
-    - `occ`: 3D array of shape `(n_clusters, n_clusters, n_intervals)` (Make sure to select the right num_intervals in Upload form)
+    - `occ`: 3D array of shape `(n_clusters, n_clusters, n_intervals)` (the number of intervals is set when the scores are computed)
   - Leiden neighborhood enrichment: stored in `anndata.uns["leiden_nhood_enrichment"]` as dictionary with entries:
     - `count` (singular): array of shape `(n_clust, n_clust)` — written by squidpy but never read by SWARM
     - `zscore`: array of shape `(n_clust, n_clust)` — the entry the Cluster Information panel plots
 
-  Note the cluster key is effectively fixed to `leiden`: the upload form lets each squidpy score
-  use a different `obs` column, and squidpy will store results under `uns["<thatcolumn>_*"]`, but
+  Note the cluster key is effectively fixed to `leiden`: squidpy stores results computed for
+  another `obs` column under `uns["<thatcolumn>_*"]`, but
   [visium_to_geojson.py](backend/visium_to_geojson.py) only ever reads the three `leiden_*` names
   above, so results computed under any other key never reach the frontend. Leiden labels must also
   cast to `int` — a non-integer label silently empties `meta.leiden_cluster_annotations`.
@@ -219,6 +244,9 @@ ENSG00000182141,ENSG00000258630,1,0.121684631317227,0.0764637550413806,0.0452208
 ```
 
 ### Xenium-specific
+
+> This section describes the former server-side upload, removed in favour of uploading
+> swarm_nextflow results (see the git tag `legacy-upload`). The pipeline now processes Xenium data.
 
 ## Overview
 

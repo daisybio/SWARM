@@ -15,8 +15,39 @@
           Bivariate Moran's <em>I</em>
         </mat-button-toggle>
       </mat-button-toggle-group>
+
+      <!-- Partial correlation: regress the cell-type composition out of every feature first, so the
+           matrix and the pair statistics show what is left beyond "both follow the same cell type". -->
+      <mat-checkbox [checked]="adjustComposition" (change)="onAdjustChange($event.checked)"
+        [disabled]="isLoadingMatrix || !adjustment?.available"
+        [matTooltip]="adjustment?.available
+          ? 'Remove the cell-type composition (' + adjustment?.table + ' + intercept) from every feature first, then correlate the residuals (partial correlation). The cell-type columns themselves drop out.'
+          : 'This dataset has no cell-type composition table to adjust for.'">
+        Adjust for cell-type composition
+      </mat-checkbox>
+
+      <!-- Same partial correlation against sequencing depth: spots differ in library size, and most
+           per-spot scores rise with detection, so a raw correlation can restate "both were measured
+           deeper here". -->
+      <mat-checkbox [checked]="adjustDepth" (change)="onAdjustDepthChange($event.checked)"
+        [disabled]="isLoadingMatrix || (adjustment && !adjustment.depth_available) || false"
+        [matTooltip]="adjustment && !adjustment.depth_available
+          ? 'This dataset has no sequencing-depth column (n_counts / n_genes) to adjust for.'
+          : 'Remove the sequencing depth (library size and/or detected genes, counts on a log10 scale) from every feature first, then correlate the residuals. The depth columns themselves drop out.'">
+        Adjust for sequencing depth
+      </mat-checkbox>
     </div>
   </div>
+
+  <p *ngIf="adjustment?.applied || adjustment?.depth_applied" class="hint adjust-note">
+    Adjusted for
+    <ng-container *ngIf="adjustment?.applied">cell-type composition ({{ adjustment?.table }})</ng-container>
+    <ng-container *ngIf="adjustment?.applied && adjustment?.depth_applied"> and </ng-container>
+    <ng-container *ngIf="adjustment?.depth_applied">sequencing depth ({{ depthColumnList }})</ng-container>
+    — {{ adjustment?.n_covariates }} covariates + intercept.
+    <span *ngIf="adjustment?.dropped?.length" [matTooltip]="droppedByAdjustment">
+      {{ adjustment?.dropped?.length }} features left out (the covariate columns themselves and copies of them; hover for the list).</span>
+  </p>
 
   <!-- Which features are in the heatmap: categories + search -->
   <div class="matrix-card feature-card">
@@ -115,6 +146,7 @@
   </div>
 
   <!-- Bottom Box: Unselected State (matches cell-info-panel 1-to-1) -->
+  <p *ngIf="selectionNote && !selectedPairIndices" class="hint adjust-note" role="status">{{ selectionNote }}</p>
   <div *ngIf="!selectedPairIndices" class="empty-state-card">
     <mat-icon class="empty-state-icon">touch_app</mat-icon>
     <div class="empty-state-title">No Comparison Selected</div>
@@ -162,7 +194,7 @@
             <h5>Statistical Summary</h5>
 
             <div class="stat-row">
-              <span class="stat-label">Pearson <em>r</em>:</span>
+              <span class="stat-label">{{ pairScatterData.stats.composition_adjusted ? 'Partial Pearson' : 'Pearson' }} <em>r</em>:</span>
               <span class="stat-value">{{ pairScatterData.stats.pearson_r | number:'1.3-3' }}</span>
             </div>
             <div class="stat-row">
@@ -170,7 +202,7 @@
               <span class="stat-value">{{ pairScatterData.stats.pearson_p | number:'1.2-4' }}</span>
             </div>
             <div class="stat-row">
-              <span class="stat-label">Spearman <em>&rho;</em>:</span>
+              <span class="stat-label">{{ pairScatterData.stats.composition_adjusted ? 'Partial Spearman' : 'Spearman' }} <em>&rho;</em>:</span>
               <span class="stat-value">{{ pairScatterData.stats.spearman_rho | number:'1.3-3' }}</span>
             </div>
             <div class="stat-row">
@@ -180,6 +212,10 @@
             <div class="stat-row">
               <span class="stat-label">Bivariate Moran's <em>I<sub>xy</sub></em>:</span>
               <span class="stat-value highlight">{{ pairScatterData.stats.bivariate_moran_i | number:'1.3-3' }}</span>
+            </div>
+            <div *ngIf="pairScatterData.stats.composition_adjusted" class="stat-row">
+              <span class="stat-label">Adjusted for:</span>
+              <span class="stat-value">cell types ({{ pairScatterData.stats.n_covariates }} covariates)</span>
             </div>
             <div class="stat-row">
               <span class="stat-label">Total Cells:</span>

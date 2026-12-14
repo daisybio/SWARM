@@ -8,6 +8,7 @@ export const GROUPING_LABELS: { [col: string]: string } = {
   annotation_coarse: 'Cell type (Tangram mapping)',
   c2l_top_coarse: 'Cell type (cell2location, authors)',
   top_niche: 'Tissue microenvironment (authors)',
+  pathologist_annotation: 'Pathologist annotation',
   leiden: 'Cluster (Leiden)',
   leiden_niche: 'Cluster (Leiden, niche)',
   louvain_niche: 'Cluster (Louvain, niche)',

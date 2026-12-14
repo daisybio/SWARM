@@ -1,7 +1,7 @@
 import { Component, OnInit, OnDestroy, HostBinding } from '@angular/core';
 import { RouterOutlet, RouterLink } from '@angular/router';
 import { CommonModule } from '@angular/common';
-import { FormPageComponent } from './form-page/form-page.component';
+import { PipelineUploadComponent } from './pipeline-upload/pipeline-upload.component';
 import { DownloadMenuComponent } from './download-menu/download-menu.component';
 import { HttpClient } from '@angular/common/http';
 import { SessionService } from './session.service';
@@ -9,7 +9,7 @@ import { PathsService } from './paths.service';
 import { DatasetService } from './datasets.service';
 import { MatDialog } from '@angular/material/dialog';
 import { UnregisteredDatasetsDialogComponent } from './unregistered-datasets-dialog/unregistered-datasets-dialog.component';
-import { Subject, of } from 'rxjs';
+import { Subject } from 'rxjs';
 import { takeUntil } from 'rxjs/operators';
 import Shepherd from 'shepherd.js';
 import { MatIconModule } from '@angular/material/icon';
@@ -21,7 +21,7 @@ import { PrivacyDialogComponent } from './privacy-dialog/privacy-dialog.componen
   standalone: true,
   imports: [
     CommonModule,
-    FormPageComponent,
+    PipelineUploadComponent,
     DownloadMenuComponent,
     RouterOutlet,
     RouterLink,
@@ -47,21 +47,19 @@ export class AppComponent implements OnInit, OnDestroy {
   ngOnInit() {
     this.sessionService.initSession();
 
-    // Check for unregistered datasets once session is ready
-    this.sessionService.callWithSession(() => {
-      const currentUsername = this.sessionService.username;
-      const lastDialogUsername = sessionStorage.getItem('lastUnregisteredDialogSessionId');
-
-      console.log(`[APP] Current user: ${currentUsername}, Last dialog user: ${lastDialogUsername}`);
-
-      if (currentUsername && currentUsername !== lastDialogUsername) {
-        this.showUnregisteredDatasetsDialog();
-        sessionStorage.setItem('lastUnregisteredDialogSessionId', currentUsername);
-      }
-      return of(null);
-    })
+    // Once the session is ready, ask which datasets to load if the backend says so: its dataset
+    // registry is on (SWARM_REGISTRY) and this session has no dataset loaded yet
+    this.sessionService.callWithSession(() => this.datasetService.loadUnregisteredDatasets())
       .pipe(takeUntil(this.destroy$))
-      .subscribe();
+      .subscribe({
+        next: (response) => {
+          if (response?.ask && (response.datasets || []).length > 0) {
+            this.openDatasetsDialog();
+          }
+        },
+        // Not critical: Load datasets in the top bar opens the dialog as well
+        error: (error) => console.warn('Could not check for datasets to load:', error),
+      });
 
     this.pathsService.paths$
       .pipe(takeUntil(this.destroy$))
@@ -106,42 +104,27 @@ export class AppComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  private showUnregisteredDatasetsDialog(): void {
-    this.sessionService.callWithSession(() =>
-      this.datasetService.loadUnregisteredDatasets()
-    )
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: (response) => {
-          const datasets = response.datasets || [];
-          console.log(`[DEBUG] Found ${datasets.length} unregistered datasets`);
-          if (datasets.length === 0) {
-            console.log('[APP] No unregistered datasets found, skipping dialog');
-            return;
-          }
-          this.unregisteredDialogOpen = true;
-          const dialogRef = this.dialog.open(UnregisteredDatasetsDialogComponent, {
-            width: '1000px',
-            maxHeight: '80vh',
-            disableClose: false,
-            autoFocus: 'first-button',
-          });
+  /** The dialog that loads datasets into this session (at its start, and from the top bar) */
+  public openDatasetsDialog(): void {
+    if (this.unregisteredDialogOpen) {
+      return;
+    }
+    this.unregisteredDialogOpen = true;
+    const dialogRef = this.dialog.open(UnregisteredDatasetsDialogComponent, {
+      width: '1000px',
+      maxHeight: '80vh',
+      disableClose: false,
+      autoFocus: 'first-button',
+    });
 
-          // Reload datasets when dialog closes
-          dialogRef.afterClosed()
-            .pipe(takeUntil(this.destroy$))
-            .subscribe((result) => {
-              this.unregisteredDialogOpen = false;
-              if (result?.datasetsChanged) {
-                // Reload available datasets to reflect any registrations/deletions
-                this.datasetService.loadAvailableDatasets();
-              }
-            });
-        },
-        error: (error) => {
-          console.error('[DEBUG] Error loading unregistered datasets:', error);
-          console.warn('Could not check for unregistered datasets:', error);
-          // Silently fail - not critical to functionality
+    // Reload datasets when dialog closes
+    dialogRef.afterClosed()
+      .pipe(takeUntil(this.destroy$))
+      .subscribe((result) => {
+        this.unregisteredDialogOpen = false;
+        if (result?.datasetsChanged) {
+          // Reload available datasets to reflect what was loaded or deleted
+          this.datasetService.loadAvailableDatasets();
         }
       });
   }
@@ -195,7 +178,7 @@ export class AppComponent implements OnInit, OnDestroy {
     tour.addStep({
       id: 'upload-data-btn',
       text:
-        'To <b>upload your data</b>, click on the <b>"Upload data"</b> button in the top navigation bar.<br>To get a detailed tutorial for the upload process, click on the <b>"Upload"</b> button.',
+        'To <b>upload results of the SWARM pipeline</b>, click on the <b>"Upload results"</b> button in the top navigation bar.<br>For a short tutorial on the upload, click on the <b>"Upload"</b> button.',
       attachTo: { element: '#upload-data-btn', on: 'bottom' },
       buttons: [
         { text: 'Back', action: tour.back },
@@ -215,7 +198,7 @@ export class AppComponent implements OnInit, OnDestroy {
     tour.addStep({
       id: 'selectViews',
       text:
-        'To explore the different parts of your analysis, as defined in the upload forms, there are several different <b>modes</b> available.<br>Use the <b>tabs</b> to switch between modes such as <b>gene expression</b>, <b>regulatory scores</b>, <b>LIANA+ scores</b>, <b>DGEA</b>, and <b>Multiome</b> specific modes.<br>Each mode provides unique insights into the regulatory landscape of your data.',
+        'To explore the different parts of your analysis, there are several different <b>modes</b> available.<br>Use the <b>tabs</b> to switch between modes such as <b>gene expression</b>, <b>regulatory scores</b>, <b>LIANA+ scores</b>, <b>DGEA</b>, and <b>Multiome</b> specific modes.<br>Each mode provides unique insights into the regulatory landscape of your data.',
       attachTo: { element: '.metadata-tables', on: 'left' },
       buttons: [
         { text: 'Back', action: tour.back },
@@ -320,7 +303,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   public uploadTutorial(): void {
-    // Open forms
+    // Open the upload panel (rendered by the time the steps attached to it are shown)
     this.openForm();
 
     const tour = new Shepherd.Tour({
@@ -333,13 +316,33 @@ export class AppComponent implements OnInit, OnDestroy {
 
     tour.addStep({
       id: 'upload-tutorial-intro',
-      text: 'This tutorial will guide you through the process of uploading your data to SWARM. We will cover the different types of data you can upload and how to fill out the upload form correctly.',
+      text: 'SWARM shows the results of the <b>SWARM Nextflow pipeline</b>, which does all computation. The pipeline writes one folder per sample and stage to <code>&lt;outdir&gt;/swarm_outputs/</code>; each such folder becomes one dataset here.',
       buttons: [
         { text: 'Next', action: tour.next },
         { text: 'Close', action: tour.complete }
       ]
     });
 
+    tour.addStep({
+      id: 'upload-tutorial-choose',
+      text: 'Choose a result folder, <code>swarm_outputs/</code> itself to upload several at once, or a <b>.zip</b> or <b>.tar.gz</b> archive of them.',
+      attachTo: { element: 'app-pipeline-upload .choose', on: 'right' },
+      buttons: [
+        { text: 'Back', action: tour.back },
+        { text: 'Next', action: tour.next },
+        { text: 'Close', action: tour.complete }
+      ]
+    });
+
+    tour.addStep({
+      id: 'upload-tutorial-submit',
+      text: '<b>Upload</b> sends the result folders. The server checks them and adds each to the dataset menu as a dataset of this browser session; nothing is recomputed.',
+      attachTo: { element: 'app-pipeline-upload .actions', on: 'right' },
+      buttons: [
+        { text: 'Back', action: tour.back },
+        { text: 'Done', action: tour.complete }
+      ]
+    });
 
     tour.start();
   }

@@ -24,6 +24,10 @@ services:
     environment:
       # Pin every BLAS/OpenMP thread pool to 1 thread.
       #
+      # (The measurements below are from the former server-side upload pipeline, removed in
+      # favour of uploading swarm_nextflow results; see git tag legacy-upload. The pinning still
+      # keeps the API process and the R jobs of on-demand footprinting from oversubscribing.)
+      #
       # R (%*%, solve, ppcor, GSVA) and numpy/scipy do their heavy lifting in BLAS, which by
       # default sizes its thread pool to the whole machine — each process independently, with
       # no awareness of the others. The pipeline runs as a chain of subprocesses and several
@@ -54,20 +58,18 @@ services:
       # User uploads + dataset registry — Docker named volume (stays inside Docker)
       - swarm-uploads:/app/backend/uploads
     # Hard resource ceiling, enforced by the kernel rather than by cooperation. The thread
-    # pinning above and SWARM_MAX_CONCURRENT_PIPELINES in main.py are both in-process
-    # conventions; this is the backstop for anything that ignores them (a vendored script
+    # pinning above is an in-process convention; this is the backstop for anything that
+    # ignores it (a vendored script
     # that resets OMP_NUM_THREADS, an R package spawning its own pool, a runaway subprocess).
     #
     # Tune per host via a .env file next to this compose file, e.g.
     #     SWARM_CPU_LIMIT=16
     #     SWARM_MEM_LIMIT=64g
     #
-    # Sizing memory: each pipeline stage holds a whole AnnData in memory, and a multiome
-    # object here is ~1.5 GB, with the R stages holding their own copies alongside. Budget
-    # roughly (concurrent pipelines) x (several GB) and leave headroom — a limit set too low
-    # is worse than none at all, because the kernel will OOM-kill mid-pipeline and leave a
-    # half-written job directory behind. The 32g default assumes the default of 2 concurrent
-    # pipelines; raise both together.
+    # Sizing memory: the backend keeps loaded AnnData objects in memory (up to
+    # SWARM_ADATA_CACHE_MEM_FRACTION of this limit, see main.py; a multiome object here is
+    # ~1.5 GB), and on-demand footprinting runs R alongside. Leave headroom — a limit set too
+    # low is worse than none at all, because the kernel OOM-kills the backend.
     #
     # NOTE: `deploy.resources.limits` is applied by Docker Compose **v2** (`docker compose`).
     # The long-EOL v1 (`docker-compose`, hyphenated) silently ignores the whole `deploy`

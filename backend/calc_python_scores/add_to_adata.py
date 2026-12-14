@@ -15,7 +15,20 @@ import anndata as ad
 # Allow writing nullable strings in anndata
 ad.settings.allow_write_nullable_strings = True
 
-from calc_scores import log_message, format_runtime
+
+def log_message(msg, logfile, indent=0):
+    prefix = " " * indent
+    line = f"{prefix}{msg}"
+    print(line)  # console
+    with open(logfile, "a") as f:
+        f.write(line + "\n")  # write once, no extra blank lines
+
+
+def format_runtime(t0):
+    elapsed = time.time() - t0  # seconds since start
+    mins = int(elapsed // 60)
+    secs = int(round(elapsed % 60))
+    return f"{mins} min {secs} sec"
 
 
 def _ensure_spatial_neighbors(adata: ad.AnnData, logfile: str) -> bool:

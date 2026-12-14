@@ -29,6 +29,7 @@ import { ChromvarCorrelationPanelComponent } from '../chromvar-correlation-panel
 import { DifferentialMotifActivityPanelComponent } from '../differential-motif-activity-panel/differential-motif-activity-panel.component';
 import { FootprintPanelComponent } from '../footprint-panel/footprint-panel.component';
 import { DgeaPanelComponent } from '../dgea-panel/dgea-panel.component';
+import { ContrastFeatureRef, GroupContrastPanelComponent } from '../group-contrast-panel/group-contrast-panel.component';
 import { RegulatoryScoresPanelComponent } from '../regulatory-scores-panel/regulatory-scores-panel.component';
 import { GrnEvaluationPanelComponent } from '../grn-evaluation-panel/grn-evaluation-panel.component';
 // Deactivated for now (tab shows 'This feature will come.'): import { GrnEvaluationOnDemandPanelComponent } from '../grn-evaluation-on-demand-panel/grn-evaluation-on-demand-panel.component';
@@ -81,7 +82,7 @@ export { LEIDEN_CLUSTER_PALETTE };
  * category's own inner mat-tab-group (see innerTabGroupsMain/innerTabGroupsCompare). */
 const TAB_CATEGORIES: { category: string; tabs: string[] }[] = [
   { category: 'Cell & Cluster', tabs: ['Cell Information', 'Cluster Information', 'Further Attributes'] },
-  { category: 'Gene & Pathway Activity', tabs: ['Gene Expression', 'Pathway Activity', 'DGEA'] },
+  { category: 'Gene & Pathway Activity', tabs: ['Gene Expression', 'Pathway Activity', 'DGEA', 'Group Contrast'] },
   { category: 'RNA Regulatory Scores', tabs: ['Regulatory Scores', 'TF Activity'] },
   {
     category: 'ATAC / Multiome',
@@ -99,7 +100,7 @@ const TAB_CATEGORIES: { category: string; tabs: string[] }[] = [
 
 @Component({
   selector: 'app-hexagon-plot',
-  imports: [CommonModule, FormsModule, FilterableTableComponent, HexagonViewComponent, CellInfoPanelComponent, ClusterInfoPanelComponent, CoOccurrencePanelComponent, RegulatoryTablesPanelComponent, ChromvarCorrelationPanelComponent, DifferentialMotifActivityPanelComponent, FootprintPanelComponent, DgeaPanelComponent, RegulatoryScoresPanelComponent, GrnEvaluationPanelComponent, FurtherAttributesPanelComponent, SpatialCorrelationPanelComponent, LiveCorrelationDrawerComponent, MatButtonModule, MatButtonToggleModule, MatIconModule, MatTooltipModule, MatDialogModule, MatProgressSpinnerModule, MatFormField, MatLabel, MatOption, MatSelect, TranslatePipe, MatExpansionModule, MatTableModule, MatDividerModule, MatTabsModule, MatInputModule, MatCheckboxModule],
+  imports: [CommonModule, FormsModule, FilterableTableComponent, HexagonViewComponent, CellInfoPanelComponent, ClusterInfoPanelComponent, CoOccurrencePanelComponent, RegulatoryTablesPanelComponent, ChromvarCorrelationPanelComponent, DifferentialMotifActivityPanelComponent, FootprintPanelComponent, DgeaPanelComponent, GroupContrastPanelComponent, RegulatoryScoresPanelComponent, GrnEvaluationPanelComponent, FurtherAttributesPanelComponent, SpatialCorrelationPanelComponent, LiveCorrelationDrawerComponent, MatButtonModule, MatButtonToggleModule, MatIconModule, MatTooltipModule, MatDialogModule, MatProgressSpinnerModule, MatFormField, MatLabel, MatOption, MatSelect, TranslatePipe, MatExpansionModule, MatTableModule, MatDividerModule, MatTabsModule, MatInputModule, MatCheckboxModule],
   standalone: true,
   templateUrl: './hexagon-plot.component.html',
   styleUrls: ['./hexagon-plot.component.scss'],
@@ -108,6 +109,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('mainTabGroup', { static: false }) tabGroup?: MatTabGroup;
   @ViewChild('dmaPanelMain') dmaPanelMain?: DifferentialMotifActivityPanelComponent;
   @ViewChild('dmaPanelCompare') dmaPanelCompare?: DifferentialMotifActivityPanelComponent;
+  @ViewChild('contrastPanelMain') contrastPanelMain?: GroupContrastPanelComponent;
+  @ViewChild('contrastPanelCompare') contrastPanelCompare?: GroupContrastPanelComponent;
   @ViewChild('compareTabGroup', { static: false }) tabGroupCompare?: MatTabGroup;
   /** One inner mat-tab-group per outer category tab (see TAB_CATEGORIES) -- '#innerTabGroupMain'
    * is reused on all 6 of the main side's category tabs, so this QueryList's order matches
@@ -160,6 +163,33 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.propertyAvailable(prop, isCompare);
   /** Same reasoning as propertyAvailableBound, one per side since GrnEvaluationPanelComponent/
    * GrnEvaluationOnDemandPanelComponent's getImageUrl @Input() takes only imageName, not compare. */
+  /**
+   * The one place that decides the colour of every category of a categorical property: the map's fill, its legend, the Cluster
+   * panel's list and the "Outline by" lines all use it, so a category has the same colour everywhere. `values` are the raw
+   * values of ALL cells for that property (a cell without a value counts as a category too, as "null"/"nan": it is on the map,
+   * and leaving it out changed which colours the other categories get). The colormap stored with the data (meta.category_colors)
+   * wins; the rest come from the label-based palette (Leiden ids: index-based).
+   */
+  private categoricalColors(values: unknown[], prop: string, compare: boolean): { domain: string[]; colors: string[] } {
+    const domain = this.sortCategoriesMeaningfully([...new Set(values.map((v) => String(v)))]);
+    const basePalette = prop === 'leiden' ? LEIDEN_CLUSTER_PALETTE : d3.schemeSet2;
+    const own = ((compare ? this.metaCompare : this.meta) as any)?.['category_colors']?.[prop] as Record<string, string> | undefined;
+    const generated = prop === 'leiden'
+      ? extendedPalette(basePalette, Math.max(256, domain.length))
+      : globalCategoryColors(domain, basePalette);
+    return { domain, colors: domain.map((c, i) => own?.[c] ?? generated[i]) };
+  }
+
+  /** Category -> colour of a categorical property, exactly as the map colours it: what the "Outline by" selector draws its lines in. */
+  public categoryColorMap(prop: string, compare: boolean): Record<string, string> {
+    const { domain, colors } = this.categoricalColors(
+      this.allMapCells(compare).map((f) => this.extractViewValue(f, prop, compare)), prop, compare);
+    const out: Record<string, string> = {};
+    domain.forEach((c, i) => { out[c] = colors[i]; });
+    return out;
+  }
+  public outlineColorsBound = (prop: string): Record<string, string> => this.categoryColorMap(prop, false);
+  public outlineColorsBoundCompare = (prop: string): Record<string, string> => this.categoryColorMap(prop, true);
   public grnImageUrlBound = (imageName: string): string => this.getGrnImageUrl(imageName, false);
   public grnImageUrlBoundCompare = (imageName: string): string => this.getGrnImageUrl(imageName, true);
 
@@ -372,6 +402,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   public clusterCells: CellFeature[] = [];
   /** Which column the cluster panel's cell type distribution was computed from ('' = none). */
   public clusterCellTypeProperty = '';
+  /** Column the user picked in the Cluster panel's distribution dropdown ('' = the dataset's cell-type column). */
+  private clusterDistributionChoice = '';
+  private compareClusterDistributionChoice = '';
   public compareClusterCellTypeProperty = '';
   public clusterCellsCompare: CellFeature[] = [];
   public clusterCellTypes: {
@@ -685,13 +718,17 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       )
       .subscribe(datasets => {
         console.log('Available datasets:', datasets);
-        // Auto-select the first builtin dataset if none selected
+        // Auto-select a dataset if none is selected: the first built-in one, else the first upload
+        // (with the dataset registry on, a session may hold only its own uploads)
         if (datasets.length > 0 && !this.selectedDataset) {
-          const builtinDataset = datasets.find(d => d.type === 'builtin');
-          if (builtinDataset) {
-            this.selectedDataset = builtinDataset;
-            this.datasetService.selectDataset(builtinDataset);
-          }
+          const firstDataset = datasets.find(d => d.type === 'builtin') ?? datasets[0];
+          this.selectedDataset = firstDataset;
+          this.datasetService.selectDataset(firstDataset);
+        } else if (datasets.length === 0 && !this.selectedDataset && this.datasetService.datasetsLoaded) {
+          // This session has no dataset yet (dataset registry on): end the startup spinner, whose
+          // overlay covers the whole page, the Load datasets dialog and button included. The first
+          // dataset loaded later shows it again while its map loads.
+          this.isLoadingHexagons = false;
         }
       });
 
@@ -1091,6 +1128,54 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
+  /** "Group by" of the Group Contrast tab: colours the map by that grouping and stays on the tab. */
+  public onContrastGroupingSelected(col: string, compare: boolean = false): void {
+    if (!col || !this.propertyAvailable(col, compare)) return;
+    this.withoutTabJump(() => this.onFurtherAttributeSelected(col, compare));
+  }
+
+  /** The panel's pre-selected default grouping colours the map, but only while the Group Contrast tab is the active one. */
+  public onContrastDefaultGrouping(col: string, compare: boolean = false): void {
+    const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
+    if (label === 'Group Contrast') this.onContrastGroupingSelected(col, compare);
+  }
+
+  private applyContrastGroupingOnEnter(compare: boolean): void {
+    const panel = compare ? this.contrastPanelCompare : this.contrastPanelMain;
+    if (panel?.groupCol) this.onContrastGroupingSelected(panel.groupCol, compare);
+  }
+
+  /** A Show button of the Group Contrast table: the feature goes on the map (staying on the tab); null (button clicked
+   * again) goes back to colouring by the grouping. Same routes as a Spatial Correlation pick, without opening the drawer. */
+  public onContrastShow(feat: ContrastFeatureRef | null, compare: boolean = false): void {
+    if (!feat) {
+      this.applyContrastGroupingOnEnter(compare);
+      return;
+    }
+    const item = String(feat.id ?? '').split('::').slice(1).join('::');
+    const setView = (v: string) => { if (compare) this.selectedCompareView = v; else this.selectedView = v; };
+    this.withoutTabJump(() => {
+      if (feat.category === 'pathway' && item) {
+        if (!this.propertyAvailable('pathway_activity', compare)) return;
+        setView('pathway_activity');
+        this.onColorbyPropertyChange(compare, /* skipTabJump */ true);
+        (compare ? this.selectedItemByViewCompare : this.selectedItemByView)['pathway_activity'] = item;
+        this.fetchAndUpdate('pathway_activity_score_mlm', item, compare, 'pathway_activity');
+      } else if (feat.category === 'gene_expression' && feat.column) {
+        if (!this.propertyAvailable('gene_expression', compare)) return;
+        setView('gene_expression');
+        this.onColorbyPropertyChange(compare, /* skipTabJump */ true);
+        this.onGeneExpressionSelected({ gene: feat.column, action: 'gene_expression' }, compare);
+        this.fetchAndUpdate('gene_expression', feat.column, compare);
+      } else if (feat.category === 'obs_metadata') {
+        const prop = this.mapSpatialFeatureToViewProp({ category: feat.category, id: feat.id, name: feat.name });
+        if (this.propertyAvailable(prop, compare)) this.onFurtherAttributeSelected(prop, compare);
+      } else if (feat.obsm_key && feat.column) {
+        this.fetchAndUpdate(feat.obsm_key, feat.column, compare, 'spatial_feature');
+      }
+    });
+  }
+
   /** The DMA panel's pre-selected default grouping (new data) colours the map, but only while the DMA tab is the active one. */
   public onDmaDefaultGrouping(col: string, compare: boolean = false): void {
     const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
@@ -1272,6 +1357,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     if (tabLabel === 'Differential Motif Activity') {
       if (!programmatic) this.applyDmaGroupingOnEnter(compare);
+      return;
+    }
+
+    if (tabLabel === 'Group Contrast') {
+      if (!programmatic) this.applyContrastGroupingOnEnter(compare);
       return;
     }
 
@@ -2853,15 +2943,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (hit && hit.features === features && hit.property === property && hit.version === this.featureDataVersion) return hit.fn;
     let fn: (v: string) => string = this.colorScale;
     if (property) {
-      const values = new Set<string>();
-      for (const f of features) {
-        const raw = (f.properties as any)?.[property];
-        if (raw !== undefined && raw !== null && raw !== '') values.add(String(raw));
-      }
-      const domain = this.sortCategoriesMeaningfully([...values]);
-      const generated = globalCategoryColors(domain, d3.schemeSet2);
-      const own = ((compare ? this.metaCompare : this.meta) as any)?.['category_colors']?.[property] as Record<string, string> | undefined;
-      const map = new Map(domain.map((c, i) => [c, own?.[c] ?? generated[i]]));
+      const { domain, colors } = this.categoricalColors(this.allMapCells(compare).map((f) => (f.properties as any)?.[property]), property, compare);
+      const map = new Map(domain.map((c, i) => [c, colors[i]]));
       fn = (v: string) => map.get(String(v)) ?? this.colorScale(v);
     }
     this.cellTypeColorCache[slot] = { features, property, version: this.featureDataVersion, fn };
@@ -2981,9 +3064,13 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       return;
     }
 
+    // Keyed by barcode. The join must NOT go by index: the selected / previewed cell's path is raise()d to the end of
+    // its group (HexagonViewComponent.updateSelectionHighlight / previewCell), so DOM order no longer equals feature
+    // order, and an index join then handed every later path another cell's datum. Colours, clicks, hover tooltips and
+    // the selection frame all read that datum, so they landed on the wrong hexagons after the next recolor.
     const sel = layerToColor
-      .selectAll('path')
-      .data(features);
+      .selectAll<SVGPathElement, CellFeature>('path')
+      .data(features, (d: any) => d?.properties?.barcode);
 
     if (containerName === '#hexbin-compare' && this.compareMode && sel.size() === 0) {
       console.warn('[updateHexColors] Compare layer has no paths; re-initializing compare plot');
@@ -3057,23 +3144,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       };
     } else {
       // categorical scale
-      const rawDomain = [...new Set(valuesRaw.map((v: any) => String(v)))];
-      const domain = this.sortCategoriesMeaningfully(rawDomain);
-
       const ordinal = viewVariablesToUpdate.ordinal;
+      const { domain, colors } = this.categoricalColors(valuesRaw, viewToUse, !isMainView);
       // Never wrap around: grow the palette if this property has more categories than colors.
-      const basePalette = viewToUse === 'leiden' ? LEIDEN_CLUSTER_PALETTE : d3.schemeSet2;
-      ensurePaletteCovers(ordinal, basePalette, domain.length);
-      // Colormap stored in the AnnData (uns["<column>_colors"], passed on as meta.category_colors):
-      // categories it names keep those colors, the rest get generated non-repeating ones.
-      const own = ((isMainView ? this.meta : this.metaCompare) as any)?.['category_colors']?.[viewToUse] as
-        Record<string, string> | undefined;
-      // Leiden cluster ids keep their index-based palette; every other label gets a color that
-      // depends only on the label, so e.g. "Hypoxia" has the same color in all columns/datasets.
-      const generated = viewToUse === 'leiden'
-        ? extendedPalette(basePalette, Math.max(256, domain.length))
-        : globalCategoryColors(domain, basePalette);
-      ordinal.range(domain.map((c, i) => own?.[c] ?? generated[i]));
+      ensurePaletteCovers(ordinal, viewToUse === 'leiden' ? LEIDEN_CLUSTER_PALETTE : d3.schemeSet2, domain.length);
+      ordinal.range(colors);
       ordinal.domain(domain);
       viewVariablesToUpdate.setLegendDomain(domain);
       viewVariablesToUpdate.setLegendType('categorical');
@@ -3926,10 +4001,12 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
 
   /** A spot click updates the Cell / Cluster Information panels in place; it only jumps to one of them when the
-   * user is on some other tab. Already on either of the two: stay (a click used to switch between them). */
-  private isOnCellOrClusterTab(compare: boolean): boolean {
+   * user is on some other tab. Already on either of the two: stay (a click used to switch between them). The tabs of
+   * RNA Regulatory Scores stay too: they show the scores of the clicked spot, so the click is meant for them. */
+  private keepsTabOnCellClick(compare: boolean): boolean {
     const label = (compare ? this.activeTabLabelCompare : this.activeTabLabel) ?? '';
-    return label === 'Cell Information' || label === 'Cluster Information';
+    return label === 'Cell Information' || label === 'Cluster Information'
+      || TAB_CATEGORIES.find((c) => c.category === 'RNA Regulatory Scores')?.tabs.includes(label) === true;
   }
 
   public displayCellDetails(cell: CellFeature, compare: boolean = false): void {
@@ -3969,11 +4046,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       if (isCategorical && clusterValue !== null) {
         // Outline entire cluster (thin) + clicked cell (thick)
         this.mainView?.extendCluster(clusterValue);
-        if (!this.isOnCellOrClusterTab(false)) this.jumpToTab(this.tabGroup, this.clusterInfoTab);
+        if (!this.keepsTabOnCellClick(false)) this.jumpToTab(this.tabGroup, this.clusterInfoTab);
       } else {
         // Outline only clicked cell (thick)
         this.mainView?.resetClusterExtension();
-        if (!this.isOnCellOrClusterTab(false)) this.jumpToTab(this.tabGroup, this.cellInfoTab);
+        if (!this.keepsTabOnCellClick(false)) this.jumpToTab(this.tabGroup, this.cellInfoTab);
       }
     } else {
       // 1. Always select the clicked cell in compare view
@@ -4015,11 +4092,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       if (isCategorical && clusterValue !== null) {
         // Outline entire cluster (thin) + clicked cell (thick)
         this.compareView?.extendCluster(clusterValue);
-        if (!this.isOnCellOrClusterTab(true)) this.jumpToTab(this.tabGroupCompare, this.clusterInfoTabCompare);
+        if (!this.keepsTabOnCellClick(true)) this.jumpToTab(this.tabGroupCompare, this.clusterInfoTabCompare);
       } else {
         // Outline only clicked cell (thick)
         this.compareView?.resetClusterExtension();
-        if (!this.isOnCellOrClusterTab(true)) this.jumpToTab(this.tabGroupCompare, this.cellInfoTabCompare);
+        if (!this.keepsTabOnCellClick(true)) this.jumpToTab(this.tabGroupCompare, this.cellInfoTabCompare);
       }
     }
   }
@@ -4342,6 +4419,12 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.updateHexColors(compare ? '#hexbin-compare' : '#hexbin');
   }
 
+  /** The Cluster panel's distribution dropdown: show the proportions of another category in the selected cluster. */
+  public onClusterDistributionPropertyChange(prop: string, compare: boolean = false): void {
+    if (compare) this.compareClusterDistributionChoice = prop; else this.clusterDistributionChoice = prop;
+    this.calculateClusterStats(compare);
+  }
+
   private calculateClusterStats(compare: boolean = false): void {
     const clusterCells = compare ? this.compareClusterCells : this.clusterCells;
     if (!clusterCells || clusterCells.length === 0) return;
@@ -4349,12 +4432,13 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     // Cell type distribution of the cluster, from the dataset's cell-type-like column (not every dataset
     // has `cell_type`: GBM has the cell2location `c2l_top_coarse`). Cells without a value are not counted;
     // with no such column the section stays empty and is hidden.
-    const cellTypeProperty = CELL_TYPE_PROPERTIES.find((prop) =>
+    const chosen = compare ? this.compareClusterDistributionChoice : this.clusterDistributionChoice;
+    const cellTypeProperty = (chosen && this.categoricalProperties(compare).includes(chosen) ? chosen : '') || (CELL_TYPE_PROPERTIES.find((prop) =>
       clusterCells.some((cell) => {
         const v = cell.properties[prop];
         return v !== undefined && v !== null && v !== '';
       })
-    ) ?? '';
+    ) ?? '');
     if (compare) {
       this.compareClusterCellTypeProperty = cellTypeProperty;
     } else {
@@ -6123,6 +6207,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
    * obsm table (pathway_activity / tf_activity), which is the first entry of the table's meta list. */
   private defaultItemForView(view: string, isCompare: boolean): string | null {
     const m = isCompare ? this.metaCompare : this.meta;
+    // Gene Expression before any gene was picked: the map shows the dataset's default gene (it is stored in the cells).
+    if (view === 'gene_expression') return (m?.['default_gene_expression_gene'] as string | undefined) || null;
     const list = view === 'pathway_activity' ? m?.['pathway_names'] : view === 'tf_activity' ? m?.['tf_names'] : null;
     return Array.isArray(list) && list.length ? String(list[0]) : null;
   }
@@ -6513,13 +6599,21 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         this.mainView?.setFillAccessor(fillOf);
 
         const sel = this.mainView?.g ? this.mainView.g.selectAll('path') : d3.select('#hexbin').selectAll('path');
+        // attr (not style): inline stroke styles would override the selection frame set via attributes.
         sel.interrupt()
-          .style('stroke', 'transparent')
-          .style('stroke-width', '1px')
+          .style('stroke', null)
+          .style('stroke-width', null)
+          .attr('stroke', 'transparent')
+          .attr('stroke-width', '1px')
           .attr('fill', fillOf)
           .style('opacity', 0.85);
       }
     }
+  }
+
+  /** A scatterplot point is hovered (null = left): show the selection frame on that cell of the map. */
+  public onSpatialCellHovered(cellId: string | null, isCompare: boolean = false): void {
+    (isCompare ? this.compareView : this.mainView)?.previewCell(cellId);
   }
 
   public onSpatialCellSelected(cellId: string, isCompare: boolean = false): void {
@@ -6535,18 +6629,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
     if (targetCell) {
       this.displayCellDetails(targetCell, isCompare);
-
-      const containerName = isCompare ? '#hexbin-compare' : '#hexbin';
-      const targetView = isCompare ? this.compareView : this.mainView;
-      const sel = targetView?.g ? targetView.g.selectAll('path') : d3.select(containerName).selectAll('path');
-      sel.style('stroke', (d: any) => {
-        const cid = d?.id || d?.properties?.['cell_id'] || d?.properties?.['id'] || d?.properties?.barcode;
-        return String(cid) === String(cellId) ? '#000000' : 'none';
-      })
-      .style('stroke-width', (d: any) => {
-        const cid = d?.id || d?.properties?.['cell_id'] || d?.properties?.['id'] || d?.properties?.barcode;
-        return String(cid) === String(cellId) ? '3px' : '0px';
-      });
+      // The frame itself is drawn by the map (HexagonViewComponent.updateSelectionHighlight) from selectedCell.
+      // Do NOT write inline stroke styles here: they beat the stroke attributes it sets and, once written,
+      // no frame is ever drawn again (neither for this cell nor for any later click on the map).
     }
   }
 }

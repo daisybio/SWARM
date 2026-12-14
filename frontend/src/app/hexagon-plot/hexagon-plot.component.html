@@ -20,6 +20,7 @@
           [groupedProperties]="groupedProperties" [selectedDataset]="selectedDataset"
           [builtinDatasets$]="builtinDatasets$" [uploadedDatasets$]="uploadedDatasets$"
           [tangramDatasets$]="tangram_Datasets$" [propertyAvailableFn]="propertyAvailableBound"
+          [outlineProperties]="categoricalProperties(false)" [outlineColorsFn]="outlineColorsBound"
           [compareMode]="compareMode" [currentDataSetSupportsCompare]="currentDataSetSupportsCompare"
           [isLiveDrawerOpen]="isLiveDrawerOpen"
           (cellClicked)="displayCellDetails($event.cell, false)"
@@ -120,6 +121,7 @@
                 [clusterId]="selectedCluster" [availableClusterIds]="activeClusterValues(false)"
                 (clusterSelected)="selectCluster($event, false)" [clusterCellCount]="clusterCells.length"
                 [clusterCellTypes]="clusterCellTypes" [cellTypeProperty]="clusterCellTypeProperty"
+                [distributionOptions]="categoricalProperties(false)" (distributionPropertyChange)="onClusterDistributionPropertyChange($event, false)"
                 [clusterCentralityAvg]="clusterCentralityAvg"
                 [colorScale]="cellTypeColor(false)"
                 (metricSelected)="onFurtherAttributeSelected($event, false)"></app-cluster-info-panel>
@@ -217,6 +219,12 @@
                 (vsAllChange)="dgeaVsAll = $event; onDgeaVsAllChange(false)"
                 (tableLoadingChange)="onTableLoadingChange($event)"
                 (geneSelected)="onDgeaGeneSelected($event, false)"></app-dgea-panel>
+            </mat-tab>
+
+            <mat-tab label="Group Contrast">
+              <app-group-contrast-panel #contrastPanelMain [isCompare]="false" [datasetId]="selectedDataset?.id" [mapView]="selectedView"
+                (groupingSelected)="onContrastGroupingSelected($event, false)" (defaultGroupingReady)="onContrastDefaultGrouping($event, false)"
+                (showRequest)="onContrastShow($event, false)"></app-group-contrast-panel>
             </mat-tab>
 
           </mat-tab-group>
@@ -373,7 +381,7 @@
                 [compareModeActive]="compareMode" [isBivariateActive]="selectedView === 'bivariate_overlay'"
                 (syncCompareRequested)="onSyncSpatialCompare($any($event), false)"
                 (applyBivariateColorRequested)="onApplyBivariateColor($any($event))"
-                (cellSelected)="onSpatialCellSelected($event, false)"></app-spatial-correlation-panel>
+                (cellSelected)="onSpatialCellSelected($event, false)" (cellHovered)="onSpatialCellHovered($event, false)"></app-spatial-correlation-panel>
             </mat-tab>
 
           </mat-tab-group>
@@ -392,6 +400,7 @@
           [selectedDataset]="selectedDatasetCompare" [builtinDatasets$]="builtinDatasets$"
           [uploadedDatasets$]="uploadedDatasets$" [tangramDatasets$]="tangram_Datasets$"
           [propertyAvailableFn]="propertyAvailableBound"
+          [outlineProperties]="categoricalProperties(true)" [outlineColorsFn]="outlineColorsBoundCompare"
           (cellClicked)="displayCellDetails($event.cell, true)"
           (legendCategoryClicked)="onLegendCategoryClicked($event, true)"
           (selectedViewChange)="selectedCompareView = $event" (colorByChanged)="onColorbyPropertyChange(true, true)"
@@ -429,6 +438,7 @@
                   [availableClusterIds]="activeClusterValues(true)" (clusterSelected)="selectCluster($event, true)"
                   [clusterCellCount]="compareClusterCells.length" [clusterCellTypes]="compareClusterCellTypes"
                   [cellTypeProperty]="compareClusterCellTypeProperty"
+                  [distributionOptions]="categoricalProperties(true)" (distributionPropertyChange)="onClusterDistributionPropertyChange($event, true)"
                   [clusterCentralityAvg]="compareClusterCentralityAvg" [colorScale]="cellTypeColor(true)"
                   (metricSelected)="onFurtherAttributeSelected($event, true)"></app-cluster-info-panel>
 
@@ -521,6 +531,12 @@
                   (vsAllChange)="dgeaVsAllCompare = $event; onDgeaVsAllChange(true)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
                   (geneSelected)="onDgeaGeneSelected($event, true)"></app-dgea-panel>
+              </mat-tab>
+
+              <mat-tab label="Group Contrast">
+                <app-group-contrast-panel #contrastPanelCompare [isCompare]="true" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [mapView]="selectedCompareView"
+                  (groupingSelected)="onContrastGroupingSelected($event, true)" (defaultGroupingReady)="onContrastDefaultGrouping($event, true)"
+                  (showRequest)="onContrastShow($event, true)"></app-group-contrast-panel>
               </mat-tab>
 
             </mat-tab-group>
@@ -683,7 +699,7 @@
                 <app-spatial-correlation-panel [isCompare]="true" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                   [compareModeActive]="compareMode"
                   (syncCompareRequested)="onSyncSpatialCompare($any($event), true)"
-                  (cellSelected)="onSpatialCellSelected($event, true)"></app-spatial-correlation-panel>
+                  (cellSelected)="onSpatialCellSelected($event, true)" (cellHovered)="onSpatialCellHovered($event, true)"></app-spatial-correlation-panel>
               </mat-tab>
 
             </mat-tab-group>
@@ -705,6 +721,7 @@
     [features]="features"
     [isVisible]="compareMode && isLiveDrawerOpen"
     (cellSelected)="onSpatialCellSelected($event, false)"
+    (cellHovered)="onSpatialCellHovered($event, false)"
     [isOnMainMap]="selectedView === 'bivariate_overlay' && bivariateFromDrawer"
     (showOnMainMapRequested)="onShowOnMainMap($event)"
     (drawerClosed)="toggleLiveDrawer()">

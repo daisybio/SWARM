@@ -6,7 +6,7 @@ import * as d3 from 'd3';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatFormField, MatLabel } from '@angular/material/form-field';
+import { MatFormField, MatHint, MatLabel, MatSuffix } from '@angular/material/form-field';
 import { MatOptgroup, MatOption } from '@angular/material/autocomplete';
 import { MatSelect } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -14,7 +14,7 @@ import { DragDropModule } from '@angular/cdk/drag-drop';
 import { TranslatePipe } from '../translate.pipe';
 import { Dataset } from '../datasets.service';
 import { CellFeature } from './cell-feature.types';
-import { SpotShape, makeSpotPathGenerator, measureSpotLayout, typicalSpotDiameter } from './spot-geometry';
+import { BoundaryEdge, BoundaryLoop, SpotShape, distToLatticeUnion, distToSegment, latticeBoundaryEdges, latticeBoundaryLoops, loopRingPath, makeSpotPathGenerator, measureSpotLayout, outlineGeometry, spotCenter, typicalSpotDiameter } from './spot-geometry';
 import { padjToNegLog10 } from '../padj-transform';
 
 export interface HexHoverInfo {
@@ -91,7 +91,7 @@ export interface HexagonRenderContext {
   standalone: true,
   imports: [
     CommonModule, FormsModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule,
-    MatFormField, MatLabel, MatOptgroup, MatOption, MatSelect, MatTooltipModule, DragDropModule, TranslatePipe,
+    MatFormField, MatHint, MatLabel, MatSuffix, MatOptgroup, MatOption, MatSelect, MatTooltipModule, DragDropModule, TranslatePipe,
   ],
   templateUrl: './hexagon-view.component.html',
   styleUrls: ['./hexagon-view.component.scss'],
@@ -141,6 +141,36 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     });
     this.legendResizeObserver.observe(el);
   }
+  /** The outline legend is resizable like the colour legend (same rule: an inline height can only come from the resize handle). */
+  public isOutlineLegendUserResized = false;
+  private outlineLegendResizeObserver?: ResizeObserver;
+
+  @ViewChild('outlineLegendOverlay')
+  set outlineLegendOverlay(ref: ElementRef<HTMLElement> | undefined) {
+    this.outlineLegendResizeObserver?.disconnect();
+    this.outlineLegendResizeObserver = undefined;
+    const el = ref?.nativeElement;
+    if (!el) {
+      this.isOutlineLegendUserResized = false;
+      return;
+    }
+    // Start in the top right corner, but anchored by its LEFT edge: the native resize handle is at the bottom right, so with a
+    // right-anchored box dragging the handle would move the left edge instead of the right one.
+    requestAnimationFrame(() => {
+      const w = (el.offsetParent as HTMLElement | null)?.clientWidth ?? 0;
+      if (w > 0 && !el.style.left) {
+        el.style.left = `${Math.max(14, w - el.offsetWidth - 14)}px`;
+        el.style.right = 'auto';
+      }
+    });
+    if (typeof ResizeObserver === 'undefined') return;
+    this.outlineLegendResizeObserver = new ResizeObserver(() => {
+      if (!this.isOutlineLegendUserResized && el.style.height) {
+        this.isOutlineLegendUserResized = true;
+      }
+    });
+    this.outlineLegendResizeObserver.observe(el);
+  }
   /** The active cluster value for whichever categorical property is currently colored-by — a
    * Leiden cluster id, or any other categorical property's raw value. */
   public activeClusterValue: string | number | null = null;
@@ -177,6 +207,10 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
   /** Bound once in the parent (`propertyAvailable.bind(this)`) and shared by both instances;
    * each instance supplies its own isCompare when calling it — see isPropertyAvailable below. */
   @Input() propertyAvailableFn!: (prop: string, isCompare: boolean) => boolean;
+  /** Categorical properties offered by the "Outline by" selector. */
+  @Input() outlineProperties: string[] = [];
+  /** Category -> colour of a property (the colours the map uses for it), for the outlines. */
+  @Input() outlineColorsFn: ((prop: string) => Record<string, string>) | null = null;
 
   @Output() selectedViewChange = new EventEmitter<string>();
   @Output() colorByChanged = new EventEmitter<void>();
@@ -222,6 +256,345 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
   private detailContent!: d3.Selection<SVGGElement, null, any, any>;
   public currentPathGenerator: ((d: CellFeature) => string) | null = null;
 
+  // ======= Outline by (group outlines) =======
+  /** Outlines of the unselected categories: below the spots, so their fills and frames are drawn over it. */
+  private outlineRoot?: d3.Selection<SVGGElement, number, any, any>;
+  /** The selected category's thicker outline: above the spots (it reaches over them), with copies of their frames on top. */
+  private outlineTop?: d3.Selection<SVGGElement, number, any, any>;
+  /** Property whose categories are outlined ('' = none). */
+  public outlineBy = '';
+  /** outlineProperties without the ontology-id twins of a label column (cell_type_ontology_term_id next to cell_type). */
+  public outlineOptions: string[] = [];
+  /** Why nothing is drawn for the chosen property (shown under the selector), '' when fine. */
+  public outlineWarning = '';
+  private static readonly MAX_OUTLINE_CATEGORIES = 60;
+  private static readonly EMPTY_CATEGORY = /^(|nan|none|null|undefined)$/i;
+
+  /** Category whose outline is selected (drawn bolder, reaching inward), null = none. */
+  public selectedOutline: string | null = null;
+  /** Second legend: the colour of each outlined category (shown while "Outline by" draws lines). */
+  public outlineLegend: { items: { label: string; color: string }[] } | null = null;
+  public isOutlineLegendCollapsed = false;
+  /** What the pointer tests against, set by drawOutlines(): projected spot centres per category and the ring geometry. */
+  private outlineHit: {
+    groups: Map<string, [number, number][]>;
+    pitchPx: number; latticeAngle: number;
+    /** Ring thickness of an unselected category and how far the selected ring reaches into the group, in map units, both inward
+     * from the cell boundary: the geometric values (half the white space between spots, 0.3 pitch) or, zoomed out, more (see renderOutlineRings). */
+    gap: number; reachIn: number;
+    /** The geometric values, and the largest sensible thickness (0.45 pitch). */
+    baseGap: number; baseReach: number; maxReach: number;
+    /** Boundary segments per category (to measure depth for points inside a group), and the colours and property to draw them with. */
+    edges: Map<string, BoundaryEdge[]>;
+    /** Closed boundary loops per category, and the ring paths currently drawn for them (their `d` is updated while zooming). */
+    loops: Map<string, BoundaryLoop[]>;
+    ringEls: Map<string, d3.Selection<SVGPathElement, unknown, any, any>[]>;
+    colors: Record<string, string>; prop: string;
+    /** Whether the rings are currently wider than the white space, i.e. drawn above the spots. */
+    overSpots: boolean;
+  } | null = null;
+  /** Narrowest an outline is drawn, in screen px: zoomed out it keeps this width (like the spot frames, which also keep their
+   * pixel width), zoomed in it grows with the map up to its geometric width. */
+  private static readonly OUTLINE_MIN_PX = 2.2;
+
+  /** Category whose outline line is under the pointer (drawn thicker, with a tooltip), null = none. */
+  public hoveredOutline: string | null = null;
+  public hoveredOutlineInfo: { value: string } | null = null;
+
+  public onOutlineByChange(prop: string): void {
+    this.outlineBy = prop || '';
+    this.selectedOutline = null;
+    this.hoveredOutline = null;
+    this.hoveredOutlineInfo = null;
+    this.drawOutlines();
+  }
+
+  /**
+   * Outlines every group (category) of `outlineBy` with a ring along the boundary of the union of its lattice cells (one ring
+   * per connected part and per hole). The lattice cell boundary is the middle of the white space between two spots, so an
+   * unselected ring fills the group's own (inner) half of that space (from the boundary in to where the group's own spots
+   * begin, outlineGeometry().gap). The selected category's ring (selectedOutline) keeps that inner edge and grows OUTWARD, over
+   * the neighbouring white space, to a total width of outlineGeometry().reachIn. Stacking is the same at every zoom: spots,
+   * then all rings (the selected / hovered one last), then copies of the spot frames on top. Rings are plain polygons (loopRingPath): no seams between cells.
+   * Needs a regular hexagonal spot lattice (Visium-type); other layouts get a note instead.
+   */
+  public drawOutlines(): void {
+    const root = this.outlineRoot;
+    const top = this.outlineTop;
+    this.outlineHit = null;
+    this.outlineLegend = null;
+    this.cdr.markForCheck();
+    if (!root || !top) return;
+    root.selectAll('*').remove();
+    top.selectAll('*').remove();
+    this.outlineWarning = '';
+    const ctx = this.lastRenderCtx;
+    const proj = this.currentProjection;
+    const prop = this.outlineBy;
+    if (!prop || !ctx || !proj) return;
+    if (ctx.isXenium) { this.outlineWarning = 'Outlines are not available for single-cell imaging maps.'; return; }
+    const layout = measureSpotLayout(ctx.features, ctx.coordScale ?? 1);
+    if (layout.kind !== 'hex-lattice') { this.outlineWarning = 'Outlines need a regular hexagonal spot lattice (Visium-type data).'; return; }
+
+    const groups = new Map<string, CellFeature[]>();
+    for (const f of ctx.features) {
+      const v = (f.properties as any)?.[prop];
+      if (v === undefined || v === null) continue;
+      const key = String(v);
+      if (HexagonViewComponent.EMPTY_CATEGORY.test(key.trim())) continue;
+      let arr = groups.get(key);
+      if (!arr) groups.set(key, (arr = []));
+      arr.push(f);
+    }
+    if (groups.size > HexagonViewComponent.MAX_OUTLINE_CATEGORIES) {
+      this.outlineWarning = `"${prop}" has ${groups.size} categories; outlines are drawn for at most ${HexagonViewComponent.MAX_OUTLINE_CATEGORIES}.`;
+      return;
+    }
+    if (this.selectedOutline !== null && !groups.has(this.selectedOutline)) this.selectedOutline = null;
+    if (this.hoveredOutline !== null && !groups.has(this.hoveredOutline)) { this.hoveredOutline = null; this.hoveredOutlineInfo = null; }
+
+    const k = proj.scale();
+    const project = (p: [number, number]) => proj(p) as [number, number] | null;
+    const { gap, reachIn } = outlineGeometry(ctx.spotShape, layout, k);
+    const pitchPx = layout.pitch * k;
+    const colors = this.outlineColorsFn?.(prop) ?? {};
+
+    const hitGroups = new Map<string, [number, number][]>();
+    const edgesByCat = new Map<string, BoundaryEdge[]>();
+    const loopsByCat = new Map<string, BoundaryLoop[]>();
+    for (const [cat, cells] of groups) {
+      const cs: [number, number][] = [];
+      for (const c of cells) {
+        const ctr = spotCenter(c);
+        const p = ctr ? project(ctr) : null;
+        if (p) cs.push(p);
+      }
+      hitGroups.set(cat, cs);
+      const edges = latticeBoundaryEdges(cs, pitchPx, layout.latticeAngle);
+      edgesByCat.set(cat, edges);
+      loopsByCat.set(cat, latticeBoundaryLoops(edges, pitchPx));
+    }
+    this.outlineHit = {
+      groups: hitGroups, pitchPx, latticeAngle: layout.latticeAngle, gap, reachIn,
+      baseGap: gap, baseReach: reachIn, maxReach: 0.45 * pitchPx, edges: edgesByCat, loops: loopsByCat, ringEls: new Map(), colors, prop, overSpots: false,
+    };
+    const order = Object.keys(colors).filter((c) => groups.has(c));
+    for (const c of groups.keys()) if (!order.includes(c)) order.push(c);
+    this.outlineLegend = { items: order.map((label) => ({ label, color: colors[label] ?? '#222' })) };
+    this.cdr.markForCheck();
+    this.renderOutlineRings();
+  }
+
+  /** Screen px per map unit at the current zoom (the viewBox scale times the zoom factor). */
+  private outlinePxPerUnit(): number {
+    const ctm = this.svg?.node()?.getScreenCTM();
+    return (ctm ? ctm.a : 1) * this.currentTransform.k;
+  }
+
+  /**
+   * Draws the rings from the cached boundaries (outlineHit). Widths: the geometric ones (half the white space between spots;
+   * 0.3 pitch for the selected ring), but never narrower than OUTLINE_MIN_PX on screen -- when zoomed out the lines keep their
+   * pixel width like the spot frames do. All rings are drawn above the spots with copies of the spot frames on top, whatever the
+   * zoom, so zooming never changes the stacking order (a ring wider than the white space covers the edge of its own spots).
+   */
+  private renderOutlineRings(): void {
+    const root = this.outlineRoot;
+    const top = this.outlineTop;
+    const hit = this.outlineHit;
+    if (!root || !top || !hit) return;
+    root.selectAll('*').remove();
+    top.selectAll('*').remove();
+    const minUnits = HexagonViewComponent.OUTLINE_MIN_PX / Math.max(this.outlinePxPerUnit(), 1e-6);
+    const gap = Math.min(Math.max(hit.baseGap, minUnits), hit.maxReach);
+    const reachIn = Math.min(Math.max(hit.baseReach, 2.2 * gap), hit.maxReach);
+    const overSpots = gap > hit.baseGap * 1.001;
+    // Where two groups meet, their rings share the cell boundary. Spot centres are rounded, so the two boundaries differ by a
+    // fraction of a pixel and anti-aliasing leaves a hairline of background between the rings: let every ring reach a hair
+    // across the boundary (0.4% of a pitch, the size of the rounding, plus a quarter of a screen pixel) so they overlap instead.
+    const overlap = 0.004 * hit.pitchPx + 0.25 / Math.max(this.outlinePxPerUnit(), 1e-6);
+    hit.gap = gap; hit.reachIn = reachIn; hit.overSpots = overSpots;
+
+    hit.ringEls = new Map();
+    // Paint order inside a layer: ordinary rings first, then the hovered one, the selected one last, so a selected outline
+    // always lies on top of every other (when zoomed out all rings share the upper layer and the data order would decide).
+    const rank = (c: string): number => (c === this.selectedOutline ? 2 : c === this.hoveredOutline ? 1 : 0);
+    const ordered = [...hit.loops].sort((a, b) => rank(a[0]) - rank(b[0]));
+    for (const [cat, loops] of ordered) {
+      const selected = cat === this.selectedOutline;
+      const layer = top.append('g')
+        .attr('class', selected ? 'outline-category selected' : 'outline-category').attr('data-category', cat);
+      const colour = hit.colors[cat] ?? '#222';
+      const [out, inn] = this.outlineOffsets(cat, gap, reachIn, overlap);
+      hit.ringEls.set(cat, loops.map((loop) => layer.append('path').attr('d', loopRingPath(loop, out, inn))
+        .attr('fill', colour).attr('fill-rule', 'evenodd').attr('stroke', 'none') as d3.Selection<SVGPathElement, unknown, any, any>));
+    }
+    this.refreshOutlineFrames();
+  }
+
+  private outlineFramesPending = false;
+  /**
+   * A ring that covers part of its own spots (selected / hovered rings, or all rings when wider than the white space) lies above
+   * them, so copies of the spots' frames are laid over it. The copies are snapshots: they are rebuilt whenever a spot frame
+   * changes (cluster / cell selection, hover, preview), once per animation frame.
+   */
+  private refreshOutlineFrames(): void {
+    const hit = this.outlineHit;
+    if (!hit || !this.outlineTop || this.outlineFramesPending) return;
+    this.outlineFramesPending = true;
+    requestAnimationFrame(() => {
+      this.outlineFramesPending = false;
+      const h = this.outlineHit;
+      const top = this.outlineTop;
+      if (!h || !top) return;
+      top.selectAll('g.outline-frames').remove();
+      const emphCats = new Set<string>();
+      h.edges.forEach((_e, c) => emphCats.add(c)); // all outlines: the stacking is the same at every zoom
+      if (this.selectedOutline !== null) emphCats.add(this.selectedOutline);
+      if (this.hoveredOutline !== null) emphCats.add(this.hoveredOutline);
+      const prop = h.prop;
+      if (!emphCats.size || !this.g) return;
+      const frames = top.append('g').attr('class', 'outline-frames');
+      this.g.selectAll<SVGPathElement, CellFeature>('path').each(function (d) {
+        if (!d || !emphCats.has(String((d.properties as any)?.[prop]))) return;
+        const stroke = this.getAttribute('stroke');
+        if (!stroke || stroke === 'none' || stroke === 'transparent') return;
+        frames.append('path').attr('d', this.getAttribute('d')).attr('fill', 'none').attr('stroke', stroke)
+          .attr('stroke-width', this.getAttribute('stroke-width')).attr('vector-effect', 'non-scaling-stroke');
+      });
+    });
+  }
+
+  /** Ring thickness of a category: the selected one is widest, a hovered one about twice an ordinary one. */
+  private outlineDepth(cat: string, gap: number, reachIn: number): number {
+    if (cat === this.selectedOutline) return reachIn;
+    if (cat === this.hoveredOutline) return Math.min(reachIn, 2.2 * gap);
+    return gap;
+  }
+
+  /** [outward, inward] offsets from the group's boundary: the inner edge is always the ordinary ring's (`gap` inside the
+   * boundary); a selected / hovered ring is thicker by growing outward, plus the hair of overlap with the neighbouring ring. */
+  private outlineOffsets(cat: string, gap: number, reachIn: number, overlap: number): [number, number] {
+    return [Math.max(this.outlineDepth(cat, gap, reachIn) - gap, 0) + overlap, gap];
+  }
+
+  private outlineZoomPending = false;
+  /**
+   * While zooming: keep the rings' width on screen in step with the zoom (they keep OUTLINE_MIN_PX when zoomed out, like the spot
+   * frames that have a fixed pixel width). Done on every zoom frame by rewriting the ring paths from the cached loops; only when
+   * the rings change sides of the spots (below <-> above) are they rebuilt.
+   */
+  private scheduleOutlineRefresh(): void {
+    if (!this.outlineHit || this.outlineZoomPending) return;
+    this.outlineZoomPending = true;
+    requestAnimationFrame(() => {
+      this.outlineZoomPending = false;
+      const hit = this.outlineHit;
+      if (!hit) return;
+      const px = Math.max(this.outlinePxPerUnit(), 1e-6);
+      const gap = Math.min(Math.max(hit.baseGap, HexagonViewComponent.OUTLINE_MIN_PX / px), hit.maxReach);
+      const reachIn = Math.min(Math.max(hit.baseReach, 2.2 * gap), hit.maxReach);
+      const overlap = 0.004 * hit.pitchPx + 0.25 / px;
+      hit.gap = gap; hit.reachIn = reachIn;
+      for (const [cat, loops] of hit.loops) {
+        const [out, inn] = this.outlineOffsets(cat, gap, reachIn, overlap);
+        hit.ringEls.get(cat)?.forEach((el, i) => el.attr('d', loopRingPath(loops[i], out, inn)));
+      }
+    });
+  }
+
+  /** Category whose outline line lies under the pointer, or null. Only the line (plus a couple of px of slack) counts. */
+  private outlineCategoryAt(event: MouseEvent): string | null {
+    const hit = this.outlineHit;
+    const svgNode = this.svg?.node();
+    if (!hit || !svgNode || !this.outlineBy) return null;
+    const [sx, sy] = d3.pointer(event, svgNode);
+    const [x, y] = this.currentTransform.invert([sx, sy]);
+    // Slack of half a screen pixel around the visible line. The line is never allowed to claim the middle of a spot (more than
+    // 60% of the way in from the group's boundary to the spot's centre): at low zoom the line (min. 2.2 px) plus any slack
+    // would otherwise cover a whole 6 px spot, and a click on the spot would select the outline instead of the cell / cluster.
+    const tol = 0.5 / this.currentTransform.k;
+    const maxDepth = 0.3 * hit.pitchPx;
+    let best: string | null = null;
+    let bestScore = Infinity;
+    for (const [cat, centres] of hit.groups) {
+      // The ring lies from `gap` inside the boundary outward to (reachIn - gap) beyond it when selected, else to the boundary.
+      const outExt = cat === this.selectedOutline ? Math.min(Math.max(hit.reachIn - hit.gap, 0), maxDepth) : 0;
+      const dist = distToLatticeUnion(x, y, centres, hit.pitchPx, hit.latticeAngle, tol + outExt);
+      if (dist === Infinity) continue;
+      let signed = dist; // distance outward from the group's boundary; negative inside it
+      if (dist === 0) {
+        let depth = Infinity;
+        for (const e of hit.edges.get(cat) ?? []) depth = Math.min(depth, distToSegment(x, y, e[0], e[1], e[2], e[3]));
+        signed = -depth;
+      }
+      const inLimit = Math.min(hit.gap + tol, maxDepth);
+      const outLimit = outExt + tol;
+      const score: number | null = signed >= -inLimit && signed <= outLimit ? Math.abs(signed - (outLimit - inLimit) / 2) : null;
+      if (score !== null && score < bestScore) { bestScore = score; best = cat; }
+    }
+    return best;
+  }
+
+  /** Capture-phase click on the map: a click on an outline line selects it (second click deselects) and does not
+   * reach the spot underneath; a click on the empty map clears the selection; a click on a spot keeps it. */
+  /** True when the event's target is a spot (hexagon / circle) of the map. */
+  private isSpotTarget(event: MouseEvent): boolean {
+    const t = event.target as (Element & { __data__?: { properties?: unknown } }) | null;
+    return !!t && t.tagName?.toLowerCase() === 'path' && !!t.__data__?.properties;
+  }
+
+  private onOutlineClick(event: MouseEvent): void {
+    if (!this.outlineBy) return;
+    const cat = this.outlineCategoryAt(event);
+    if (cat !== null) {
+      event.stopPropagation();
+      this.selectedOutline = this.selectedOutline === cat ? null : cat;
+      this.renderOutlineRings();
+      this.cdr.detectChanges(); // the legend marks the selected entry
+    } else if (this.selectedOutline !== null && !this.isSpotTarget(event)) {
+      // A click on the empty map clears the selection; a click on a spot (selecting a cell / cluster) leaves it alone.
+      this.selectedOutline = null;
+      this.renderOutlineRings();
+      this.cdr.detectChanges();
+    }
+  }
+
+  private outlineHoverPending = false;
+  private onOutlineMove(event: MouseEvent): void {
+    if (!this.outlineBy || this.outlineHoverPending) return;
+    this.outlineHoverPending = true;
+    requestAnimationFrame(() => {
+      this.outlineHoverPending = false;
+      this.setOutlineHover(this.outlineCategoryAt(event), event);
+    });
+  }
+
+  /** Hover state of the outline under the pointer: pointer cursor, thicker line, tooltip with its category. */
+  /** A click on an entry of the outline legend selects that outline (a second click deselects), like clicking its line on the map. */
+  public onOutlineLegendClick(label: string): void {
+    this.selectedOutline = this.selectedOutline === label ? null : label;
+    this.renderOutlineRings();
+  }
+
+  /** Pointer over an entry of the outline legend thickens that outline on the map (no tooltip). */
+  public onOutlineLegendHover(label: string | null): void {
+    if (label === this.hoveredOutline) return;
+    this.hoveredOutline = label;
+    this.hoveredOutlineInfo = null;
+    this.renderOutlineRings();
+  }
+
+  private setOutlineHover(cat: string | null, event: MouseEvent | null): void {
+    if (cat !== null) this.svg?.style('cursor', 'pointer'); else this.svg?.style('cursor', null);
+    if (cat !== this.hoveredOutline) {
+      this.hoveredOutline = cat;
+      this.hoveredOutlineInfo = cat === null ? null : { value: cat };
+      this.renderOutlineRings();
+    }
+    if (cat !== null && event) this.updateTooltipPos(event);
+    this.cdr.detectChanges();
+  }
+
   private currentTransform = d3.zoomIdentity;
 
   /**
@@ -230,6 +603,10 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
    * whole overview black. 1 for spots >= 8 px at the fitted view; magnifier cells always use 1.
    */
   private strokeScale = 1;
+
+  /** White halo around the selected cell's black frame: in categorical views every cluster member also has a
+   * black outline, and a 3px black ring on a small spot read as just another outline. */
+  private static readonly SELECTED_HALO = 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1.5px #fff)';
 
   private strokeWidth(node: Element, px: number): string {
     const f = node.closest('g.detail-layer') ? 1 : this.strokeScale;
@@ -319,7 +696,23 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       setTimeout(() => this.renderBivariateLegendCanvas(), 0);
     }
     if (changes['selectedCell'] || changes['selectedView']) {
+      const barcode = this.selectedCell?.properties?.barcode;
+      if (barcode !== this.lastSelectedBarcode) this.framesHidden = false;
+      this.lastSelectedBarcode = barcode;
       this.updateSelectionHighlight();
+    }
+    if (changes['selectedDataset'] && !changes['selectedDataset'].firstChange) {
+      this.outlineBy = '';
+      this.selectedOutline = null;
+      this.hoveredOutline = null;
+      this.hoveredOutlineInfo = null;
+      this.outlineWarning = '';
+    }
+    if (changes['outlineProperties']) {
+      this.outlineOptions = this.outlineProperties.filter((p) => !/_ontology_term_id$/.test(p));
+    }
+    if (changes['outlineProperties'] && this.outlineBy && !this.outlineOptions.includes(this.outlineBy)) {
+      this.onOutlineByChange('');
     }
   }
 
@@ -352,8 +745,8 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     };
     // Same highlight rule as updateSelectionHighlight(): selected cell 3px, cluster members 1.4px (black).
     const currentView = this.selectedView || ctx.selectedView || '';
-    const activeCluster = this.isActiveViewCategorical ? this.activeClusterValue : null;
-    const selectedBarcode = this.selectedCell?.properties?.barcode;
+    const activeCluster = this.isActiveViewCategorical && !this.framesHidden ? this.activeClusterValue : null;
+    const selectedBarcode = this.framesHidden ? undefined : this.selectedCell?.properties?.barcode;
     const sw3 = `${Math.round(3 * this.strokeScale * 100) / 100}px`;
     const sw1 = `${Math.round(1.4 * this.strokeScale * 100) / 100}px`;
     const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -381,6 +774,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       window.removeEventListener('keydown', this.keydownHandler);
     }
     this.legendResizeObserver?.disconnect();
+    this.outlineLegendResizeObserver?.disconnect();
     this.scaleBarObserver?.disconnect();
   }
 
@@ -454,6 +848,26 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
       this.svg = svgSel as unknown as d3.Selection<SVGSVGElement, any, any, any>;
       this.g = gSel as any;
+      // Group outlines: siblings of the zoomed group (not children: the render joins every path under it to the cell data),
+      // carrying the same transform and never intercepting the pointer. `outline-root` (unselected categories) lies below the
+      // spots, `outline-top` (the selected category) above them and below the magnifier.
+      this.outlineRoot = svgSel
+        .selectAll<SVGGElement, number>('g.outline-root')
+        .data([0])
+        .join((enter) => enter.insert('g', 'g.root-group'))
+        .attr('class', 'outline-root')
+        .style('pointer-events', 'none') as any;
+      this.outlineTop = svgSel
+        .selectAll<SVGGElement, number>('g.outline-top')
+        .data([0])
+        .join('g')
+        .attr('class', 'outline-top')
+        .style('pointer-events', 'none') as any;
+      // Selecting an outline: click on its line (capture phase, so the spot below never sees that click) and a pointer cursor over it.
+      (svgSel as any)
+        .on('click.outline', (event: MouseEvent) => this.onOutlineClick(event), true)
+        .on('mousemove.outline', (event: MouseEvent) => this.onOutlineMove(event))
+        .on('mouseleave.outline', () => { if (this.hoveredOutline !== null) this.setOutlineHover(null, null); });
 
       // Xenium layers (downsampled base layer + magnifier detail layer) on both sides: the
       // compare map of a Xenium/MERFISH dataset gets the same magnifier as the main map.
@@ -485,6 +899,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         })
         .on('zoom', (event) => {
           this.g.attr('transform', event.transform.toString());
+          this.outlineRoot?.attr('transform', event.transform.toString());
+          this.outlineTop?.attr('transform', event.transform.toString());
+          this.scheduleOutlineRefresh();
           this.currentTransform = event.transform;
           this.updateScaleBar();
         })
@@ -643,7 +1060,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       .on('mouseover', (event, d) => this.mouseOver(event, d))
       .on('mousemove', (event) => this.mouseMove(event))
       .on('mouseleave', (event, d) => this.mouseLeave(event, d))
-      .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d })));
+      .on('click', (event, d) => this.zone.run(() => this.onSpotClick(event, d)));
     this.updateSelectionHighlight();
   }
 
@@ -737,7 +1154,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .on('mouseover', (event, d) => this.mouseOver(event, d))
         .on('mousemove', (event) => this.mouseMove(event))
         .on('mouseleave', (event, d) => this.mouseLeave(event, d))
-        .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d })));
+        .on('click', (event, d) => this.zone.run(() => this.onSpotClick(event, d)));
     } else {
       this.g
         .style('cursor', 'pointer')
@@ -754,9 +1171,10 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .on('mouseover', (event, d) => this.mouseOver(event, d))
         .on('mousemove', (event) => this.mouseMove(event))
         .on('mouseleave', (event, d) => this.mouseLeave(event, d))
-        .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d })));
+        .on('click', (event, d) => this.zone.run(() => this.onSpotClick(event, d)));
     }
     });
+    this.drawOutlines();
     // Xenium: the loop above just drew ctx.features (the parent's fixed overview subset) at whatever zoom the
     // camera is at, e.g. after the circles/hexagons toggle, which re-renders but keeps the camera. That is a
     // different sample and size than the viewport sample a zoom produces, and it stayed until the next zoom
@@ -801,7 +1219,40 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     return b;
   }
 
+  /**
+   * True while the selection frames (the selected cell's thick frame and the selected cluster's thin one) are switched off by
+   * clicking the already selected cell / cluster again. Only the frames go: the selection itself, and everything that shows it
+   * (tables, panels), is untouched. Clicking the same cell / cluster again brings the frames back; selecting anything else
+   * does too.
+   */
+  private framesHidden = false;
+  private lastSelectedBarcode: unknown = undefined;
+
+  /** A click on a spot: on the already selected cell it only toggles the frames, anything else selects as usual. */
+  private onSpotClick(event: MouseEvent, d: CellFeature): void {
+    const selected = this.selectedCell?.properties?.barcode;
+    if (selected !== undefined && d.properties?.barcode === selected) {
+      this.framesHidden = !this.framesHidden;
+      this.updateSelectionHighlight();
+      return;
+    }
+    this.framesHidden = false;
+    this.cellClicked.emit({ event, cell: d });
+  }
+
+  /** A click on a legend entry: on the already selected cluster it only toggles the frames, otherwise it selects as usual. */
+  public onLegendItemClick(label: string): void {
+    if (this.isActiveViewCategorical && this.activeClusterValue !== null && this.isSameCluster(label, this.activeClusterValue)) {
+      this.framesHidden = !this.framesHidden;
+      this.updateSelectionHighlight();
+      return;
+    }
+    this.framesHidden = false;
+    this.legendCategoryClicked.emit(label);
+  }
+
   public extendCluster(selectedCluster: string | number, _features?: CellFeature[]): void {
+    if (!this.isSameCluster(selectedCluster, this.activeClusterValue)) this.framesHidden = false;
     this.activeClusterValue = selectedCluster;
     this.updateSelectionHighlight();
   }
@@ -844,9 +1295,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
   public updateSelectionHighlight(): void {
     if (!this.g) return;
     const currentView = this.selectedView || this.lastRenderCtx?.selectedView || '';
-    const activeCluster = this.isActiveViewCategorical ? this.activeClusterValue : null;
+    const activeCluster = this.isActiveViewCategorical && !this.framesHidden ? this.activeClusterValue : null;
 
-    const selectedBarcode = this.selectedCell?.properties?.barcode;
+    const selectedBarcode = this.framesHidden ? undefined : this.selectedCell?.properties?.barcode;
     const paths = this.detailLayer
       ? d3.selectAll<SVGPathElement, CellFeature>([
         ...this.g.selectAll<SVGPathElement, CellFeature>('path').nodes(),
@@ -868,22 +1319,70 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         const el = d3.select(node);
 
         if (state === 2) {
+          // Paint the selected cell last: its 3px frame is centred on the edge, so every neighbour that is
+          // drawn after it (and its own outline in cluster-highlighted views) covered the outer half and the
+          // frame vanished among the cluster outlines.
           el.interrupt()
+            .raise()
             .attr('stroke', '#000')
             .attr('stroke-width', this.strokeWidth(node, 3))
-            .style('opacity', 0.85);
+            .style('opacity', 0.8)
+            .style('filter', HexagonViewComponent.SELECTED_HALO);
         } else if (state === 1) {
           el.interrupt()
             .attr('stroke', '#000')
             .attr('stroke-width', this.strokeWidth(node, 1.4))
-            .style('opacity', 0.8);
+            .style('opacity', 0.8)
+            .style('filter', null);
         } else {
           el.interrupt()
             .attr('stroke', 'transparent')
             .attr('stroke-width', '1px')
-            .style('opacity', 0.8);
+            .style('opacity', 0.8)
+            .style('filter', null);
         }
       });
+    this.refreshOutlineFrames();
+  }
+
+  private previewedNode: (SVGPathElement & { __hlState?: number }) | null = null;
+
+  /**
+   * Draws the selection frame on one cell WITHOUT selecting it -- used when the user hovers a point in a
+   * correlation scatterplot, so the matching cell is visible on the map before it is clicked.
+   * `cellId` matches the datum's id / cell_id / id / barcode (the ids the scatterplots carry); null removes
+   * the preview. The cell is restored through the normal highlight path, so a selected cell or a cluster
+   * outline underneath comes back correctly.
+   */
+  public previewCell(cellId: string | null): void {
+    if (!this.g) return;
+    const prev = this.previewedNode;
+    if (prev) {
+      this.previewedNode = null;
+      prev.__hlState = -1;                    // force updateSelectionHighlight() to rewrite it
+      if (cellId === null) { this.updateSelectionHighlight(); return; }
+    }
+    if (cellId === null) return;
+    const wanted = String(cellId);
+    const paths = this.detailLayer
+      ? [...this.g.selectAll<SVGPathElement, CellFeature>('path').nodes(),
+         ...this.detailLayer.selectAll<SVGPathElement, CellFeature>('path').nodes()]
+      : this.g.selectAll<SVGPathElement, CellFeature>('path').nodes();
+    const node = paths.find(n => {
+      const d = (n as any).__data__ as CellFeature | undefined;
+      const p: any = d?.properties;
+      return !!d && (String((d as any).id) === wanted || String(p?.['cell_id']) === wanted
+        || String(p?.['id']) === wanted || String(p?.barcode) === wanted);
+    }) as (SVGPathElement & { __hlState?: number }) | undefined;
+    if (!node) { if (prev) this.updateSelectionHighlight(); return; }
+    this.previewedNode = node;
+    node.__hlState = -1;                      // hover styling diverges from the cached state
+    d3.select(node).interrupt().raise()
+      .attr('stroke', '#000')
+      .attr('stroke-width', this.strokeWidth(node, 3))
+      .style('filter', HexagonViewComponent.SELECTED_HALO);   // opacity/fill untouched: the cell colour must not change
+    if (prev) this.updateSelectionHighlight();
+    this.refreshOutlineFrames();
   }
 
   /** Clears any hover outlines that might linger if the mouse exited the canvas rapidly. */
@@ -932,15 +1431,15 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     (targetEl as { __hlState?: number }).__hlState = -1;
 
     const currentView = this.selectedView || this.lastRenderCtx?.selectedView || '';
-    const activeCluster = this.isActiveViewCategorical ? this.activeClusterValue : null;
+    const activeCluster = this.isActiveViewCategorical && !this.framesHidden ? this.activeClusterValue : null;
 
-    const isSelectedCell = !!this.selectedCell && d.properties?.barcode === this.selectedCell.properties?.barcode;
+    const isSelectedCell = !this.framesHidden && !!this.selectedCell && d.properties?.barcode === this.selectedCell.properties?.barcode;
     const isClusterMember = activeCluster !== null && this.isSameCluster(d.properties?.[currentView], activeCluster);
 
     const strokeWidth = this.strokeWidth(targetEl, isSelectedCell ? 3 : (isClusterMember ? 2 : 1.2));
 
-    el.style('opacity', 0.95)
-      .attr('stroke', '#000')
+    // Only the outline changes on hover; the cell's fill/opacity stays as it is.
+    el.attr('stroke', '#000')
       .attr('stroke-width', strokeWidth);
 
     let rawValue = this.lastRenderCtx?.leidenCentralityProps.includes(this.selectedView)
@@ -959,6 +1458,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
     this.updateTooltipPos(event);
     this.cdr.detectChanges();
+    this.refreshOutlineFrames();
   }
 
   private mouseMove(event: MouseEvent): void {
@@ -977,9 +1477,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     el.interrupt();
 
     const currentView = this.selectedView || this.lastRenderCtx?.selectedView || '';
-    const activeCluster = this.isActiveViewCategorical ? this.activeClusterValue : null;
+    const activeCluster = this.isActiveViewCategorical && !this.framesHidden ? this.activeClusterValue : null;
 
-    const isSelectedCell = !!this.selectedCell && d.properties?.barcode === this.selectedCell.properties?.barcode;
+    const isSelectedCell = !this.framesHidden && !!this.selectedCell && d.properties?.barcode === this.selectedCell.properties?.barcode;
     const isClusterMember = activeCluster !== null && this.isSameCluster(d.properties?.[currentView], activeCluster);
 
     (targetEl as { __hlState?: number }).__hlState = isSelectedCell ? 2 : (isClusterMember ? 1 : 0);
@@ -987,16 +1487,20 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     if (isSelectedCell) {
       el.attr('stroke', '#000')
         .attr('stroke-width', this.strokeWidth(targetEl, 3))
-        .style('opacity', 0.85);
+        .style('opacity', 0.8)
+        .style('filter', HexagonViewComponent.SELECTED_HALO);
     } else if (isClusterMember) {
       el.attr('stroke', '#000')
         .attr('stroke-width', this.strokeWidth(targetEl, 1.4))
-        .style('opacity', 0.8);
+        .style('opacity', 0.8)
+        .style('filter', null);
     } else {
       el.attr('stroke', 'transparent')
         .attr('stroke-width', '1px')
-        .style('opacity', 0.8);
+        .style('opacity', 0.8)
+        .style('filter', null);
     }
+    this.refreshOutlineFrames();
   }
 
   // ======= Xenium detail window (main view only) =======
@@ -1215,7 +1719,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       .on('mouseover', (event, d) => this.mouseOver(event, d))
       .on('mousemove', (event) => this.mouseMove(event))
       .on('mouseleave', (event, d) => this.mouseLeave(event, d))
-      .on('click', (event, d) => this.zone.run(() => this.cellClicked.emit({ event, cell: d }))));
+      .on('click', (event, d) => this.zone.run(() => this.onSpotClick(event, d))));
     // Selected cell / cluster outlines also inside the magnifier.
     this.updateSelectionHighlight();
   }

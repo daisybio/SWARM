@@ -63,6 +63,9 @@ export interface Dataset {
 export class DatasetService {
   private availableDatasets = new BehaviorSubject<Dataset[]>([]);
   public availableDatasets$ = this.availableDatasets.asObservable();
+  // Whether /api/datasets has answered: until then availableDatasets$ holds its initial [], which
+  // says nothing about this session's datasets
+  public datasetsLoaded = false;
 
   // Main dataset for visualization
   private selectedDataset = new BehaviorSubject<Dataset | null>(null);
@@ -80,6 +83,7 @@ export class DatasetService {
     this.http.get<any>('/api/datasets', { withCredentials: true }).subscribe({
       next: (response) => {
         const datasets = this.flattenDatasets(response);
+        this.datasetsLoaded = true;
         this.availableDatasets.next(datasets);
       },
       error: (err) => console.error('Failed to load datasets', err)
@@ -171,7 +175,9 @@ export class DatasetService {
     }
   }
 
-  // Load unregistered datasets from uploads folder
+  // Datasets this session can still load: built-in datasets not loaded yet (when the backend's
+  // dataset registry is on) and this session's own uploads that are not registered. The response
+  // also says whether to ask (`ask`).
   loadUnregisteredDatasets(): Observable<any> {
     return this.http.get<any>('/api/unregistered_datasets', { withCredentials: true });
   }

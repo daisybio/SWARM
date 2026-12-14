@@ -71,12 +71,15 @@ create_Sponge_modules <- function(var, ceRNA_interactions, ceRNA_centralities, m
 
 # for AUCell and SPONGeffects
 create_Genie_modules <- function(regulon_df, expr, top=100000, dir, k, n_regulons) {
-  # filter Top n percent of edges
-  
-  regulon_df %>%
-    arrange(weight) %>%
-    head(top)
-  
+  # keep the top n edges by weight (same as swarm_nextflow bin/create_modules.R).
+  # The earlier `regulon_df %>% arrange(weight) %>% head(top)` was never assigned, so the
+  # full network went into aracne2regulon (and would have kept the weakest edges anyway).
+  regulon_df <- head(regulon_df[order(-weight)], top)
+
+  if (nrow(regulon_df) < 1000) {
+    stop(sprintf("\n[ERROR] Increase top_n as variance will drop to zero if network is too small."))
+  }
+
   # calculate regulons
   setnames(regulon_df, c("regulatoryGene", "targetGene", "weight"), c("tf", "target", "mi"))
   
@@ -86,15 +89,32 @@ create_Genie_modules <- function(regulon_df, expr, top=100000, dir, k, n_regulon
   setnames(regulon_df, c("tf", "target", "mi"), c("regulatoryGene", "targetGene", "weight"))
   
   expr_filt <- expr[apply(expr, 1, sd) > 0, ]
-  regulons <- aracne2regulon(afile = file, eset = expr_filt, format = "3col", verbose = FALSE)
-  
+
+  if (nrow(expr_filt) == 0) {
+    warning("Expression data has no variable genes; skipping regulon creation.")
+    return(list())
+  }
+
+  regulons <- tryCatch(
+    aracne2regulon(afile = file, eset = expr_filt, format = "3col", verbose = FALSE),
+    error = function(error) {
+      warning(sprintf("\n[ERROR] aracne2regulon failed. This is likely due to the expression data being too sparse to build a network.\nOriginal error message: %s", conditionMessage(error)))
+      return(list())
+    }
+  )
+  if (length(regulons) == 0) {
+    return(list())
+  }
+
   # filter regulons to at least contain 10 ids
   regulons <- regulons[sapply(regulons, function(r) length(r$tfmode) >= 10)]
-  
-  # calculate top n_regulons by mean weight of top k target genes
-  regulons <- regulons[order(sapply(regulons, mean_top_n_likelihood, k), decreasing = TRUE)]
-  regulons <- head(regulons, n_regulons)
-  
+
+  if (length(regulons) > 0) {
+    # calculate top n_regulons by mean weight of top k target genes
+    regulons <- regulons[order(sapply(regulons, mean_top_n_likelihood, k), decreasing = TRUE)]
+    regulons <- head(regulons, n_regulons)
+  }
+
   return(regulons)
 }
 

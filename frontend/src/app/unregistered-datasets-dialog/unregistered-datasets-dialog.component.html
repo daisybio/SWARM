@@ -1,10 +1,10 @@
 <div mat-dialog-container class="unregistered-datasets-dialog">
-  <h2 mat-dialog-title>Recover Previous Datasets</h2>
+  <h2 mat-dialog-title>Load datasets</h2>
 
   <mat-dialog-content>
     <p class="dialog-description">
-      The following datasets from previous sessions are available in the uploads folder.
-      You can register them to make them available in the application or delete them.
+      Tick the datasets to load into the dataset menu of this session: the built-in datasets of this server and
+      results you uploaded. You can load more later with <b>Load datasets</b> in the top bar.
     </p>
 
     <div *ngIf="isLoading" class="loading-container">
@@ -13,8 +13,7 @@
     </div>
 
     <div *ngIf="!isLoading && datasets.length === 0" class="empty-state">
-      <p>No datasets available in the uploads folder. All your previous uploads have been registered or removed.
-      </p>
+      <p>All datasets available to you are loaded.</p>
     </div>
 
     <div *ngIf="!isLoading && datasets.length > 0" class="datasets-table-container">
@@ -29,7 +28,7 @@
           <td mat-cell *matCellDef="let element">
             <mat-checkbox [checked]="isDatasetSelected(element.dataset_id)"
               (change)="toggleDatasetSelection(element.dataset_id)" [disabled]="isDatasetIncomplete(element)"
-              [matTooltip]="isDatasetIncomplete(element) ? 'Dataset is incomplete. Cannot register.' : ''">
+              [matTooltip]="isDatasetIncomplete(element) ? 'Dataset is incomplete. Cannot load.' : ''">
             </mat-checkbox>
           </td>
         </ng-container>
@@ -43,11 +42,17 @@
           </td>
         </ng-container>
 
+        <!-- Source Column -->
+        <ng-container matColumnDef="kind">
+          <th mat-header-cell *matHeaderCellDef>Source</th>
+          <td mat-cell *matCellDef="let element" class="kind-cell">{{ kindLabel(element) }}</td>
+        </ng-container>
+
         <!-- Type Column -->
         <ng-container matColumnDef="dataset_type">
           <th mat-header-cell *matHeaderCellDef>Type</th>
           <td mat-cell *matCellDef="let element">
-            <span class="dataset-type-badge" [ngClass]="'type-' + element.dataset_type.toLowerCase()">{{ element.dataset_type }}</span>
+            <span class="dataset-type-badge" [ngClass]="'type-' + (element.dataset_type || '').toLowerCase()">{{ element.dataset_type }}</span>
           </td>
         </ng-container>
 
@@ -80,14 +85,14 @@
             <div class="action-buttons">
               <button mat-icon-button (click)="registerDataset(element)"
                 [disabled]="isDatasetIncomplete(element) || actionInProgress.has(element.dataset_id)"
-                [matTooltip]="isDatasetIncomplete(element) ? 'Cannot register incomplete dataset. ' + (element.missing_files || '') : 'Register this dataset'">
+                [matTooltip]="isDatasetIncomplete(element) ? 'Cannot load incomplete dataset. ' + (element.missing_files || '') : 'Load this dataset'">
                 <mat-icon>
                   <span *ngIf="actionInProgress.has(element.dataset_id)" class="spinner-icon">↻</span>
                   <span *ngIf="!actionInProgress.has(element.dataset_id)">check_circle</span>
                 </mat-icon>
               </button>
-              <button mat-icon-button color="warn" (click)="deleteDataset(element)"
-                [disabled]="actionInProgress.has(element.dataset_id)" matTooltip="Delete this dataset">
+              <button *ngIf="canDelete(element)" mat-icon-button color="warn" (click)="deleteDataset(element)"
+                [disabled]="actionInProgress.has(element.dataset_id)" matTooltip="Delete this upload">
                 <mat-icon>
                   <span *ngIf="actionInProgress.has(element.dataset_id)" class="spinner-icon">↻</span>
                   <span *ngIf="!actionInProgress.has(element.dataset_id)">delete</span>
@@ -104,12 +109,13 @@
   </mat-dialog-content>
 
   <mat-dialog-actions align="end" *ngIf="!isLoading && datasets.length > 0">
-    <button mat-stroked-button (click)="deleteSelectedDatasets()" [disabled]="selectedDatasets.size === 0" color="warn">
-      Delete Selected
+    <button *ngIf="hasUploads()" mat-stroked-button (click)="deleteSelectedDatasets()"
+      [disabled]="selectedUploads().length === 0 || isRegistering" color="warn">
+      Delete selected uploads
     </button>
-    <button mat-raised-button (click)="registerSelectedDatasets()" [disabled]="selectedDatasets.size === 0"
-      color="primary">
-      Register Selected
+    <button mat-raised-button (click)="registerSelectedDatasets()"
+      [disabled]="selectedDatasets.size === 0 || isRegistering" color="primary">
+      Load selected
     </button>
     <button mat-raised-button (click)="close()" color="accent">
       Close

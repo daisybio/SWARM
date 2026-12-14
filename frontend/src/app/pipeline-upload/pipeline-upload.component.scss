@@ -1,0 +1,166 @@
+:host {
+  --bg: #f8f8ff;
+  --text: #1a1a1a;
+  --muted: #666666;
+  --accent: #ffe082;
+  color: var(--text);
+}
+
+h2 {
+  font-size: 2rem;
+  margin: 0 0 10px;
+  color: #1a1a1a;
+}
+
+.panel {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 20px 22px;
+  background: var(--bg);
+}
+
+.intro {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+
+code {
+  font-size: 0.85em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #fff3e0;
+  overflow-wrap: anywhere;
+}
+
+.section {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 3px solid var(--accent);
+}
+
+/* The file inputs are opened through their labels */
+.choose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+
+  input[type="file"] { display: none; }
+}
+
+.btn {
+  display: inline-block;
+  padding: 10px 16px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--swarm-primary);
+  color: black;
+  box-shadow: 0 2px 8px rgba(255, 152, 0, 0.2);
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:hover {
+    background: #fb8c00;
+    box-shadow: 0 4px 12px rgba(255, 152, 0, 0.3);
+  }
+
+  &.disabled {
+    opacity: .55;
+    cursor: not-allowed;
+    box-shadow: none;
+    pointer-events: none;
+  }
+}
+
+.selection {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 23, 42, .12);
+  background: #fff;
+
+  .file-name {
+    font-weight: 600;
+    color: #334155;
+    overflow-wrap: anywhere;
+  }
+}
+
+small {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fef2f2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+
+  pre {
+    margin: 0;
+    white-space: pre-wrap;
+    font-family: inherit;
+  }
+}
+
+.success {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f0fdf4;
+  color: #14532d;
+  border: 1px solid #bbf7d0;
+
+  .result + .result { margin-top: 8px; }
+}
+
+.progress-block { margin-top: 16px; }
+
+.progress {
+  height: 8px;
+  background: #eef2f7;
+  border-radius: 999px;
+  overflow: hidden;
+
+  .bar {
+    height: 100%;
+    width: 0%;
+    background: var(--swarm-primary);
+    transition: width .3s ease;
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 20px;
+
+  button {
+    padding: 10px 16px;
+    border-radius: 12px;
+    border: none;
+    background: var(--swarm-primary);
+    color: black;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(255, 152, 0, 0.2);
+    transition: all 0.2s ease;
+
+    &:hover:not([disabled]) {
+      background: #fb8c00;
+      box-shadow: 0 4px 12px rgba(255, 152, 0, 0.3);
+    }
+
+    &[disabled] {
+      opacity: .55;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
+  }
+}

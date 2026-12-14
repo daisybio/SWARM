@@ -120,6 +120,20 @@
       }
     }
 
+    .metric-controls {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--swarm-bg-hover);
+      font-size: 0.8rem;
+
+      .metric-toggle {
+        font-size: 0.75rem;
+      }
+    }
+
     .drawer-body {
       flex: 1;
       overflow-y: auto;

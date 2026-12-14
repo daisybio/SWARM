@@ -3,12 +3,17 @@
 #
 #   ./launch.sh                      # backend :3000, frontend :4200
 #   SWARM_DEV_DATASETS="gbm_at10_4a_mapped heart_d8_ra_mapped" ./launch.sh
+#   SWARM_REGISTRY=true ./launch.sh  # ask which datasets to load, as the server does
 #
 # Python: conda env "swarm-dev" (created once, see DEVELOPER.md / the mamba command below),
 # else whatever `python` is on PATH (devcontainer).
 # Data: backend/data is gitignored; datasets listed in SWARM_DEV_DATASETS are symlinked into it
 # from SWARM_DEV_DATA_SRC. Machine-specific settings (SWARM_DEV_DATA_SRC, SWARM_DEV_DATASETS, ...)
 # can go into an untracked file ".launch.local" next to this script (it is sourced if present).
+# Dataset registry: off here (SWARM_REGISTRY=false; the backend's own default is on). The backend
+# then loads only the datasets in DEFAULT_DATASETS (backend/main.py) and the linked ones, and every
+# session gets them without being asked. SWARM_REGISTRY=true asks at the start of each session
+# which datasets in backend/data to load, as on the server.
 # Frontend is bound to 127.0.0.1; from your laptop: ssh -L 4200:localhost:4200 -L 3000:localhost:3000 <user>@<host>
 #
 # One-time env creation:
@@ -26,6 +31,7 @@ BACKEND_PORT=${SWARM_PORT:-3000}
 FRONTEND_PORT=${SWARM_FRONTEND_PORT:-4201}
 DATA_SRC=${SWARM_DEV_DATA_SRC:-}
 DATASETS=${SWARM_DEV_DATASETS:-"gbm_at10_4a_mapped gbm_at10_4a_dissociated"}
+export SWARM_REGISTRY=${SWARM_REGISTRY:-false}
 
 PY=python
 if [ -x "$HOME/.conda/envs/swarm-dev/bin/python" ]; then
@@ -50,6 +56,8 @@ if [ -d "$DATA_SRC" ]; then
       echo "linked dataset $d"
     fi
   done
+  # The backend loads these too while the registry is off
+  export SWARM_DEV_DATASETS="$DATASETS"
 fi
 
 # One BLAS/OpenMP thread per process: this is a shared machine.

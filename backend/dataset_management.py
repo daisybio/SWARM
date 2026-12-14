@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, List, Union, Any
 
-from dataset_structure import Dataset, DatasetFactory, VisiumDataset, XeniumDataset, MultiomeDataset, Params
+from dataset_structure import Dataset, DatasetFactory, VisiumDataset, XeniumDataset, MultiomeDataset
 
 
 def normalize_organism(value: Any) -> Optional[str]:
@@ -320,8 +320,12 @@ class DatasetRegistry:
         print(f"[DEBUG] Scanning for config files in: {uploads_dir} (filter user: {user})")
         print(f"[DEBUG] Currently registered uploaded datasets: {list(self.datasets.get('uploaded', {}).keys())}")
 
-        # Find all config files matching pattern job_*_config.json
-        all_config_files = list(uploads_dir.rglob("job_*_config.json"))
+        # Find all config files matching pattern job_*_config.json, except in hidden folders such
+        # as .incoming/, where pipeline_upload.py unpacks uploads that are still in progress
+        all_config_files = [
+            f for f in uploads_dir.rglob("job_*_config.json")
+            if not any(part.startswith(".") for part in f.relative_to(uploads_dir).parts)
+        ]
         print(f"[DEBUG] Found {len(all_config_files)} config files total")
 
         for config_file in all_config_files:
@@ -639,6 +643,9 @@ class DatasetRegistry:
             use_tangram=use_tangram,
             use_multiome=use_multiome,
         )
+        # Explicit argument first, then the config's "description" key
+        if description is None:
+            description = config.get("description")
         if description is not None:
             common["description"] = description
         # 'human' / 'mouse' (or None when unspecified): decides how gene names are cased in the UI.

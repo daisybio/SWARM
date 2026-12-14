@@ -1,0 +1,66 @@
+<h2 style="margin: 0; text-align: center;">Upload results</h2>
+
+<div class="panel">
+  <p class="intro">
+    SWARM shows the results of the SWARM Nextflow pipeline, which does all computation. The pipeline writes one
+    folder per sample and stage to <code>&lt;outdir&gt;/swarm_outputs/&lt;sample&gt;_&lt;stage&gt;/</code>, holding
+    the AnnData, <code>hexagons.geojson</code> and a <code>job_…_config.json</code>.
+  </p>
+  <p class="intro">
+    Choose such a folder, <code>swarm_outputs/</code> itself to upload several, or a .zip / .tar.gz archive of them.
+    Each result folder becomes a dataset of this browser session.
+  </p>
+
+  <div *ngIf="errorMsg" class="error">
+    <pre>{{ errorMsg }}</pre>
+  </div>
+
+  <div class="section">
+    <div class="choose">
+      <input id="pipeline-folder" type="file" webkitdirectory multiple [disabled]="uploading"
+        (change)="onFolderSelected($event)">
+      <label for="pipeline-folder" class="btn" [class.disabled]="uploading">Choose folder</label>
+      <input id="pipeline-archive" type="file" accept=".zip,.tar,.tgz,.gz" [disabled]="uploading"
+        (change)="onArchiveSelected($event)">
+      <label for="pipeline-archive" class="btn" [class.disabled]="uploading">Choose archive</label>
+    </div>
+
+    <div class="selection" *ngIf="entries.length">
+      <div class="file-name" [title]="selectionName">{{ selectionName }}</div>
+      <ng-container *ngIf="!isArchive">
+        <small>
+          {{ resultFolders.length }} result folder{{ resultFolders.length === 1 ? '' : 's' }}:
+          {{ resultFolders.join(', ') }} · {{ entries.length }} files, {{ formatBytes(totalBytes) }}
+        </small>
+        <small *ngIf="skippedFiles">
+          {{ skippedFiles }} other file{{ skippedFiles === 1 ? ' is' : 's are' }} not uploaded.
+        </small>
+      </ng-container>
+      <small *ngIf="isArchive">
+        {{ formatBytes(totalBytes) }}; the server unpacks it and registers the result folders in it.
+      </small>
+    </div>
+  </div>
+
+  <div *ngIf="uploading" class="progress-block">
+    <div class="progress">
+      <div class="bar" [style.width.%]="uploadProgress"></div>
+    </div>
+    <small>{{ processing ? 'Unpacking and registering on the server…' : 'Uploading… ' + uploadProgress + ' %' }}</small>
+  </div>
+
+  <div *ngIf="results.length" class="success">
+    <div *ngFor="let result of results" class="result">
+      <b>{{ result.alias }}</b> ({{ result.type }}) is now in the dataset menu.
+      <small *ngIf="result.missing_files.length">
+        Not in the upload, so the views that need {{ result.missing_files.length === 1 ? 'it are' : 'them are' }}
+        unavailable: {{ result.missing_files.join(', ') }}
+      </small>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button type="button" (click)="onSubmit()" [disabled]="!canSubmit()">Upload</button>
+    <button type="button" (click)="onReset()" [disabled]="uploading">Reset</button>
+  </div>
+</div>
