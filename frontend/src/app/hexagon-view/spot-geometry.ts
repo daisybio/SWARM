@@ -11,19 +11,31 @@ import { CellFeature } from './cell-feature.types';
  *    circles on a 100 um center-to-center lattice, so circle radius = 0.275 p (real size).
  *    Hexagons tile the lattice at circumradius p/sqrt(3); drawn at HEX_FILL of that so a gap
  *    shows, rotated to the lattice orientation.
- *  - Square lattice (binned grids, e.g. Visium HD bins / Xenium grid; d6/d1 ~ sqrt(2)): bins
- *    touch, circle radius = 0.45 p; hexagon inradius 0.42 p.
+ *  - Square / rectangular lattice (binned grids: Visium HD and Stereo-seq bins, DBiT-seq pixels,
+ *    original ST arrays, and the pipeline's own Xenium/MERFISH gridding, whose n x n grid over the
+ *    tissue's bounding box has rectangular bins when the tissue is not square). Detected by the
+ *    four nearest neighbours lying on two perpendicular axes; the two pitches px, py are measured
+ *    separately. Tiles are rectangles px x py drawn at SQUARE_FILL; circle radius = 0.45 min(px, py).
  *  - Irregular single cells (Xenium / MERFISH): circle radius from obs cell_area (area-equivalent
- *    disc, i.e. the real cell size), else 0.5 d1. Hexagons use the local-density rule of the
- *    pipeline (7 cells inside the 6th-neighbour distance d6), drawn at HEX_FILL.
+ *    disc, i.e. the real cell size), else 0.5 d1. There is no lattice to tile, so the tile option
+ *    is a binned heatmap instead (see heatmap-bins.ts): a regular hexagon grid over the tissue,
+ *    each bin coloured by the aggregate of the cells inside it; zoomed in it gives way to the cells.
  */
-export type SpotShape = 'circle' | 'hexagon';
+/** The user's choice: circles, or the tile that fits the layout (hexagon / square / heatmap). */
+export type SpotShape = 'circle' | 'tile';
+/** What is actually drawn for one spot. 'heatmap' draws the cells as circles under the bin layer. */
+export type DrawnShape = 'circle' | 'hexagon' | 'square' | 'heatmap';
 export type SpotLayoutKind = 'hex-lattice' | 'square-lattice' | 'cells';
 
 export interface SpotLayout {
   kind: SpotLayoutKind;
   /** Median nearest-neighbour distance (data units). */
   pitch: number;
+  /** Square lattice: pitch along the grid's own x / y axis (equal for square bins). Else = pitch. */
+  pitchX: number;
+  pitchY: number;
+  /** Square lattice: angle (rad) of the grid's x axis, modulo 90 deg. Else 0. */
+  gridAngle: number;
   /** Median distance to the 6th neighbour (data units). */
   d6: number;
   /** Lattice orientation: angle (rad) of the nearest-neighbour direction, modulo 60 deg. */
@@ -36,6 +48,15 @@ export interface SpotLayout {
 
 /** Fraction of the touching size hexagons are drawn at (1 = no gap). */
 const HEX_FILL = 0.86;
+/** Same for square / rectangular bins (they touch on the real grid; a thin gap keeps them readable). */
+const SQUARE_FILL = 0.92;
+
+/** The shape drawn for the user's choice on this layout: hexagons on a hexagonal lattice, rectangles on a square one,
+ * and a binned heatmap for single cells (a per-cell hexagon has nothing to do with the cell's real shape). */
+export function drawnShape(shape: SpotShape | string, kind: SpotLayoutKind): DrawnShape {
+  if (shape === 'circle') return 'circle';
+  return kind === 'hex-lattice' ? 'hexagon' : kind === 'square-lattice' ? 'square' : 'heatmap';
+}
 /** Smallest drawn radius at the fitted (unzoomed) view, in screen px, so tiny cells stay visible. */
 export const MIN_SCREEN_RADIUS = 0.8;
 
@@ -88,7 +109,7 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
     const c = spotCenter(f);
     if (c && Number.isFinite(c[0]) && Number.isFinite(c[1])) pts.push(c);
   }
-  const fallback: SpotLayout = { kind: 'cells', pitch: 1, d6: 2, latticeAngle: 0, medianCellRadius: null, coordScale };
+  const fallback: SpotLayout = { kind: 'cells', pitch: 1, pitchX: 1, pitchY: 1, gridAngle: 0, d6: 2, latticeAngle: 0, medianCellRadius: null, coordScale };
   if (pts.length < 8) {
     layoutCache.set(features, fallback);
     return fallback;
@@ -119,6 +140,9 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
   const d6s: number[] = [];
   const ratios: number[] = [];
   let sumCos = 0, sumSin = 0;
+  let sumCos4 = 0, sumSin4 = 0;
+  /** Offsets to the four nearest neighbours of each sampled spot (square-lattice test). */
+  const near4: [number, number][][] = [];
   for (let s = 0; s < sampleN; s++) {
     const i = Math.floor(s * step);
     const [x, y] = pts[i];
@@ -148,6 +172,9 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
         const th = Math.atan2(cand[0].dy, cand[0].dx);
         sumCos += Math.cos(6 * th);
         sumSin += Math.sin(6 * th);
+        sumCos4 += Math.cos(4 * th);
+        sumSin4 += Math.sin(4 * th);
+        near4.push(cand.slice(0, 4).map((c) => [c.dx, c.dy] as [number, number]));
         break;
       }
     }
@@ -160,8 +187,39 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
     layoutCache.set(features, fallback);
     return fallback;
   }
-  const kind: SpotLayoutKind = ratio < 1.08 ? 'hex-lattice' : ratio < 1.5 ? 'square-lattice' : 'cells';
   const latticeAngle = Math.atan2(sumSin, sumCos) / 6;
+  let kind: SpotLayoutKind = 'cells';
+  let pitchX = pitch, pitchY = pitch, gridAngle = 0;
+  if (ratio < 1.08) {
+    kind = 'hex-lattice';
+  } else {
+    // Square / rectangular lattice: the four nearest neighbours of (nearly) every spot lie on the grid's two axes. Holds for
+    // any aspect ratio of the bins (d6/d1 is sqrt(2) only for square ones), and practically never for irregular cells.
+    const angle = Math.atan2(sumSin4, sumCos4) / 4;
+    const ca = Math.cos(-angle), sa = Math.sin(-angle);
+    const xs: number[] = [], ys: number[] = [];
+    // Share of neighbour offsets lying on an axis. Empty bins are dropped from binned data, which pulls a diagonal into a
+    // spot's four nearest now and then, so this is scored per offset rather than per spot (lattice with 30% of bins missing: ~70%; random cells: ~15%).
+    let aligned = 0, total = 0;
+    for (const offs of near4) {
+      let bx = Infinity, by = Infinity;
+      for (const [dx, dy] of offs) {
+        const rx = Math.abs(dx * ca - dy * sa), ry = Math.abs(dx * sa + dy * ca);
+        total++;
+        if (Math.min(rx, ry) > 0.12 * Math.hypot(rx, ry)) continue;
+        aligned++;
+        if (rx > ry) bx = Math.min(bx, rx); else by = Math.min(by, ry);
+      }
+      if (Number.isFinite(bx)) xs.push(bx);
+      if (Number.isFinite(by)) ys.push(by);
+    }
+    if (total && aligned / total > 0.55) {
+      kind = 'square-lattice';
+      gridAngle = angle;
+      pitchX = xs.length ? median(xs) : pitch;
+      pitchY = ys.length ? median(ys) : pitch;
+    }
+  }
 
   let medianCellRadius: number | null = null;
   if (kind === 'cells') {
@@ -177,7 +235,7 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
     if (Number.isFinite(r) && r > 0.1 * pitch && r < 3 * pitch) medianCellRadius = r;
   }
 
-  const layout: SpotLayout = { kind, pitch, d6: Number.isFinite(d6) ? d6 : 2 * pitch, latticeAngle, medianCellRadius, coordScale };
+  const layout: SpotLayout = { kind, pitch, pitchX, pitchY, gridAngle, d6: Number.isFinite(d6) ? d6 : 2 * pitch, latticeAngle, medianCellRadius, coordScale };
   layoutCache.set(features, layout);
   return layout;
 }
@@ -186,7 +244,7 @@ export function measureSpotLayout(features: CellFeature[], coordScale = 1): Spot
 function circleRadius(f: CellFeature, layout: SpotLayout): number {
   switch (layout.kind) {
     case 'hex-lattice': return 0.275 * layout.pitch;
-    case 'square-lattice': return 0.45 * layout.pitch;
+    case 'square-lattice': return 0.45 * Math.min(layout.pitchX, layout.pitchY);
     default: {
       if (layout.medianCellRadius !== null) {
         const a = +(f.properties as any)?.cell_area;
@@ -220,14 +278,14 @@ function hexagonGeometry(layout: SpotLayout): { R: number; angle: number } {
  * units per data unit).
  */
 export function makeSpotPathGenerator(
-  shape: SpotShape,
+  shape: DrawnShape,
   layout: SpotLayout,
   project: (p: [number, number]) => [number, number] | null,
   k: number,
 ): (d: CellFeature) => string {
   const minR = MIN_SCREEN_RADIUS;
   const f2 = (v: number) => Math.round(v * 100) / 100;
-  if (shape === 'circle') {
+  if (shape === 'circle' || shape === 'heatmap') {
     return (d: CellFeature) => {
       const c = spotCenter(d);
       if (!c) return '';
@@ -236,6 +294,23 @@ export function makeSpotPathGenerator(
       const r = Math.max(circleRadius(d, layout) * k, minR);
       const x = f2(p[0] - r), y = f2(p[1]), rr = f2(r), dd = f2(2 * r);
       return `M${x},${y}a${rr},${rr} 0 1,0 ${dd},0a${rr},${rr} 0 1,0 ${-dd},0Z`;
+    };
+  }
+  if (shape === 'square') {
+    // Rectangle corners, rotated with the grid.
+    const hx = Math.max((SQUARE_FILL * layout.pitchX * k) / 2, minR);
+    const hy = Math.max((SQUARE_FILL * layout.pitchY * k) / 2, minR);
+    const ca = Math.cos(layout.gridAngle), sa = Math.sin(layout.gridAngle);
+    const corners: [number, number][] = [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]]
+      .map(([x, y]) => [x * ca - y * sa, x * sa + y * ca] as [number, number]);
+    return (d: CellFeature) => {
+      const c = spotCenter(d);
+      if (!c) return '';
+      const p = project(c);
+      if (!p) return '';
+      let s = `M${f2(p[0] + corners[0][0])},${f2(p[1] + corners[0][1])}`;
+      for (let i = 1; i < 4; i++) s += `L${f2(p[0] + corners[i][0])},${f2(p[1] + corners[i][1])}`;
+      return s + 'Z';
     };
   }
   const { R, angle } = hexagonGeometry(layout);
@@ -257,11 +332,12 @@ export function makeSpotPathGenerator(
 }
 
 /** Typical spot diameter (data units) for the given shape -- used to scale outline widths. */
-export function typicalSpotDiameter(shape: SpotShape, layout: SpotLayout): number {
+export function typicalSpotDiameter(shape: DrawnShape, layout: SpotLayout): number {
   if (shape === 'hexagon') return 2 * hexagonGeometry(layout).R;
+  if (shape === 'square') return SQUARE_FILL * Math.min(layout.pitchX, layout.pitchY);
   switch (layout.kind) {
     case 'hex-lattice': return 0.55 * layout.pitch;
-    case 'square-lattice': return 0.9 * layout.pitch;
+    case 'square-lattice': return 0.9 * Math.min(layout.pitchX, layout.pitchY);
     default: return 2 * (layout.medianCellRadius ?? 0.5 * layout.pitch);
   }
 }
@@ -290,7 +366,7 @@ export function makeLatticeCellPathGenerator(
 }
 
 /** Half-width of a drawn spot across a cell edge towards its neighbour, in pitch units (hexagon: its apothem; circle: its radius). */
-function drawnHalfWidthPitch(shape: SpotShape): number {
+function drawnHalfWidthPitch(shape: DrawnShape): number {
   return shape === 'hexagon' ? HEX_FILL / 2 : 0.275;
 }
 
@@ -302,7 +378,7 @@ function drawnHalfWidthPitch(shape: SpotShape): number {
  * group's own spots begin. A selected outline keeps the boundary as its outer edge and reaches `reachIn` into the group.
  */
 export function outlineGeometry(
-  shape: SpotShape,
+  shape: DrawnShape,
   layout: SpotLayout,
   k: number,
 ): { gap: number; reachIn: number } {

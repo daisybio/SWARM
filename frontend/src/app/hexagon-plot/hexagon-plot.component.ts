@@ -38,6 +38,7 @@ import { SpatialCorrelationPanelComponent } from '../spatial-correlation-panel/s
 import { LiveCorrelationDrawerComponent } from '../live-correlation-drawer/live-correlation-drawer.component';
 import { CellFeature } from '../hexagon-view/cell-feature.types';
 import { SpotShape } from '../hexagon-view/spot-geometry';
+import { BinColorer } from '../hexagon-view/heatmap-bins';
 import { isSpatialOrIdentifierKey, isUninformativeAttribute } from '../attribute-filters';
 import { categoricalScale, ensurePaletteCovers, extendedPalette, globalCategoryColors, LEIDEN_CLUSTER_PALETTE } from '../categorical-palette';
 import { PADJ_NEGLOG_CLIP, isPadjColumn, padjToNegLog10, pValueLegendLabel } from '../padj-transform';
@@ -283,9 +284,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
   private static loadSpotShape(): SpotShape {
     try {
-      return localStorage.getItem('swarm.spotShape') === 'circle' ? 'circle' : 'hexagon';
+      return localStorage.getItem('swarm.spotShape') === 'circle' ? 'circle' : 'tile';
     } catch {
-      return 'hexagon';
+      return 'tile';
     }
   }
 
@@ -2396,7 +2397,19 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.updateHexColors(compare ? '#hexbin-compare' : '#hexbin');
   }
 
-  /** Spot shape selector (Circles | Hexagons toggle group). */
+  /** Label / icon / tooltip of the tile option, by the main map's layout (hexagons, squares or a binned heatmap). */
+  public get tileOption(): { label: string; icon: string; tooltip: string } {
+    switch (this.mainView?.layoutKind) {
+      case 'square-lattice':
+        return { label: 'Squares', icon: 'grid_view', tooltip: 'Spots as the tiles of their square / rectangular grid (binned data, e.g. Visium HD, Stereo-seq, or the pipeline\'s Xenium/MERFISH gridding)' };
+      case 'cells':
+        return { label: 'Heatmap', icon: 'blur_on', tooltip: 'Binned heatmap: a hexagon grid over the tissue, each bin coloured by the mean (continuous) or most frequent category of the cells inside it. Display only, bins get finer as you zoom in; zoomed in far enough, the cells are shown.' };
+      default:
+        return { label: 'Hexagons', icon: 'hexagon', tooltip: 'Spots as tiled hexagons (hexagonal spot lattice, e.g. Visium)' };
+    }
+  }
+
+  /** Spot shape selector (Circles | tile toggle group). */
   public setSpotShape(shape: SpotShape): void {
     if (shape === this.spotShape) return;
     this.spotShape = shape;
@@ -3086,6 +3099,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     const isContinuous = this.isContinuousScale(viewToUse, features, !isMainView);
 
     let fillOf: (d: CellFeature) => string;
+    // Heatmap bins (single-cell maps): mean of the values / most frequent category, through the same colour mapping.
+    let binColorer: BinColorer;
 
     if (isContinuous) {
       const compareSharedDomain = this.getPairedContinuousDomainForCompare();
@@ -3142,6 +3157,13 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         const n = this.toNumber(this.extractViewValue(d, viewToUse, !isMainView));
         return Number.isFinite(n) ? continuous(Math.min(1, Math.max(0, (n - min) / span))) : '#ccc';
       };
+      const padj = this.isPadjView(!isMainView, viewToUse);
+      binColorer = {
+        kind: 'continuous',
+        value: (d) => this.toNumber(this.extractViewValue(d, viewToUse, !isMainView)),
+        color: (n) => continuous(Math.min(1, Math.max(0, (n - min) / span))),
+        format: (n) => (padj || Math.abs(n) >= 100 ? n.toFixed(1) : n.toPrecision(3)),
+      };
     } else {
       // categorical scale
       const ordinal = viewVariablesToUpdate.ordinal;
@@ -3154,12 +3176,18 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       viewVariablesToUpdate.setLegendType('categorical');
 
       fillOf = (d) => ordinal(String(this.extractViewValue(d, viewToUse, !isMainView)));
+      binColorer = {
+        kind: 'categorical',
+        value: (d) => String(this.extractViewValue(d, viewToUse, !isMainView)),
+        color: (v) => ordinal(v),
+      };
     }
 
     sel.interrupt().attr('fill', fillOf);
     // The Xenium magnifier draws cells that are not in the downsampled base layer; give it the
     // exact same value -> color mapping instead of its own (un-normalized) one.
     targetView?.setFillAccessor(fillOf);
+    targetView?.setBinColorer(binColorer);
 
     this.syncClusterHighlight(!isMainView);
     targetView?.updateSelectionHighlight();

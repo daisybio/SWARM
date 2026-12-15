@@ -40,7 +40,8 @@
             <mat-icon style="color: black;">compare_arrows</mat-icon>
           </button>
 
-          <!-- Spot shape: circles at the technology's real spot/cell size, or hexagons tiled with a gap.
+          <!-- Spot shape: circles at the technology's real spot/cell size, or the layout's tile (hexagons on a hexagonal
+               lattice, rectangles on a square/rectangular grid, a binned heatmap for single cells).
                The highlighted segment is the shape currently drawn. -->
           <mat-button-toggle-group class="spot-shape-toggle" id="spot-shape-button" aria-label="Spot shape"
             [value]="spotShape" [disabled]="isInitializing" hideSingleSelectionIndicator
@@ -49,8 +50,8 @@
               matTooltip="Spots as circles at their real size (Visium 55 µm on a 100 µm grid, cells by their area)">
               <mat-icon>circle</mat-icon><span>Circles</span>
             </mat-button-toggle>
-            <mat-button-toggle value="hexagon" matTooltip="Spots as tiled hexagons">
-              <mat-icon>hexagon</mat-icon><span>Hexagons</span>
+            <mat-button-toggle value="tile" [matTooltip]="tileOption.tooltip">
+              <mat-icon>{{ tileOption.icon }}</mat-icon><span>{{ tileOption.label }}</span>
             </mat-button-toggle>
           </mat-button-toggle-group>
 

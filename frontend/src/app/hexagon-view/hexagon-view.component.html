@@ -101,6 +101,9 @@
       <span class="tooltip-prop">{{ hoveredHexInfo.propertyName }}:</span>
       <span class="tooltip-val">{{ hoveredHexInfo.value }}</span>
     </div>
+    <div class="tooltip-sub-row" *ngIf="hoveredHexInfo.binCells !== undefined">
+      <span class="tooltip-sub">Bin of {{ hoveredHexInfo.binCells }} cells{{ hoveredHexInfo.binDetail ? ' · ' + hoveredHexInfo.binDetail : '' }}</span>
+    </div>
     <div class="tooltip-sub-row" *ngIf="hoveredHexInfo.cluster !== undefined && selectedView !== 'leiden'">
       <span class="tooltip-sub">Cluster {{ hoveredHexInfo.cluster }}</span>
     </div>

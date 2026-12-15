@@ -14,7 +14,8 @@ import { DragDropModule } from '@angular/cdk/drag-drop';
 import { TranslatePipe } from '../translate.pipe';
 import { Dataset } from '../datasets.service';
 import { CellFeature } from './cell-feature.types';
-import { BoundaryEdge, BoundaryLoop, SpotShape, distToLatticeUnion, distToSegment, latticeBoundaryEdges, latticeBoundaryLoops, loopRingPath, makeSpotPathGenerator, measureSpotLayout, outlineGeometry, spotCenter, typicalSpotDiameter } from './spot-geometry';
+import { BinColorer, HEAT_BIN_SCREEN_R, HEAT_MIN_CELLS_PER_BIN, HeatBin, computeHeatBins, heatBinPath } from './heatmap-bins';
+import { BoundaryEdge, BoundaryLoop, DrawnShape, SpotLayout, SpotLayoutKind, SpotShape, drawnShape, distToLatticeUnion, distToSegment, latticeBoundaryEdges, latticeBoundaryLoops, loopRingPath, makeSpotPathGenerator, measureSpotLayout, outlineGeometry, spotCenter, typicalSpotDiameter } from './spot-geometry';
 import { padjToNegLog10 } from '../padj-transform';
 
 export interface HexHoverInfo {
@@ -22,6 +23,9 @@ export interface HexHoverInfo {
   propertyName: string;
   value: string;
   cluster?: string | number;
+  /** Heatmap bin under the pointer: how many cells it aggregates, and e.g. the majority share. */
+  binCells?: number;
+  binDetail?: string;
 }
 
 export interface LegendCategoryItem {
@@ -68,7 +72,8 @@ export interface HexagonRenderContext {
    * its own section. Null/absent: fit this map's own extent (the default).
    */
   sharedScaleFeatures?: CellFeature[] | null;
-  /** Circles (real spot/cell size) or hexagons (tiled with a gap); see spot-geometry.ts. */
+  /** Circles (real spot/cell size) or the layout's tile: hexagons (hexagonal lattice), rectangles (square / rectangular
+   * grid) or a binned heatmap (single cells); see spot-geometry.ts. */
   spotShape: SpotShape;
   /** Data units per micron (Xenium / MERFISH type): the geojson coordinates are the original um coordinates times this
    * (meta.coordinate_scale; 0.5 for the pipeline's geojson). Used for the scale bar and for cell-area circle radii. */
@@ -255,6 +260,16 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
    */
   private detailContent!: d3.Selection<SVGGElement, null, any, any>;
   public currentPathGenerator: ((d: CellFeature) => string) | null = null;
+  /** Layout of the rendered dataset (null before the first render); the parent labels the shape toggle by it. */
+  public layoutKind: SpotLayoutKind | null = null;
+  private currentLayout: SpotLayout | null = null;
+  private currentDrawnShape: DrawnShape = 'circle';
+  /** Binned heatmap (single-cell maps, tile option): a sibling of the zoomed group, above the cells, same transform. */
+  private heatLayer?: d3.Selection<SVGGElement, any, any, any>;
+  /** True while the bins are on screen (false: zoomed in to the cells, or heatmap off). */
+  public heatmapActive = false;
+  private binColorer: BinColorer | null = null;
+  private heatTimer: ReturnType<typeof setTimeout> | null = null;
 
   // ======= Outline by (group outlines) =======
   /** Outlines of the unselected categories: below the spots, so their fills and frames are drawn over it. */
@@ -355,7 +370,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
     const k = proj.scale();
     const project = (p: [number, number]) => proj(p) as [number, number] | null;
-    const { gap, reachIn } = outlineGeometry(ctx.spotShape, layout, k);
+    const { gap, reachIn } = outlineGeometry(drawnShape(ctx.spotShape, layout.kind), layout, k);
     const pitchPx = layout.pitch * k;
     const colors = this.outlineColorsFn?.(prop) ?? {};
 
@@ -671,6 +686,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
   public setBivariateFill(fn: ((d: CellFeature) => string) | null): void {
     this.bivariateFill = fn;
+    if (this.heatmapActive) this.scheduleHeatmap();
   }
 
   /**
@@ -770,6 +786,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
   ngOnDestroy(): void {
     if (HexagonViewComponent.mainInstance === this) HexagonViewComponent.mainInstance = null;
+    if (this.heatTimer) clearTimeout(this.heatTimer);
     if (this.keydownHandler) {
       window.removeEventListener('keydown', this.keydownHandler);
     }
@@ -863,6 +880,11 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .join('g')
         .attr('class', 'outline-top')
         .style('pointer-events', 'none') as any;
+      this.heatLayer = svgSel
+        .selectAll<SVGGElement, number>('g.heatmap-layer')
+        .data([0])
+        .join((enter) => enter.insert('g', 'g.outline-top'))
+        .attr('class', 'heatmap-layer') as any;
       // Selecting an outline: click on its line (capture phase, so the spot below never sees that click) and a pointer cursor over it.
       (svgSel as any)
         .on('click.outline', (event: MouseEvent) => this.onOutlineClick(event), true)
@@ -901,12 +923,13 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
           this.g.attr('transform', event.transform.toString());
           this.outlineRoot?.attr('transform', event.transform.toString());
           this.outlineTop?.attr('transform', event.transform.toString());
+          this.heatLayer?.attr('transform', event.transform.toString());
           this.scheduleOutlineRefresh();
           this.currentTransform = event.transform;
           this.updateScaleBar();
         })
         // Xenium overview: after the camera rests, redraw about MAX_OVERVIEW_CELLS cells of what is in view.
-        .on('end', () => this.scheduleViewportCells());
+        .on('end', () => { this.scheduleViewportCells(); this.scheduleHeatmap(); });
 
       (svgSel as any).call(zoomBehavior);
       // createHexagonPlot() reuses the existing <svg> via .join() rather than always creating a
@@ -1006,6 +1029,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     const ctx = this.lastRenderCtx;
     const projection = this.currentProjection;
     if (!ctx?.isXenium || !projection || !this.baseLayer || !ctx.fullFeatures?.length) return;
+    if (this.heatmapActive) return; // the bins cover the cells; they are drawn once one zooms in past the bins
     if (this.shuffledFor !== ctx.fullFeatures) {
       const arr = ctx.fullFeatures.slice();
       let seed = 12345;                                          // deterministic Fisher-Yates (same sample every session)
@@ -1064,6 +1088,96 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     this.updateSelectionHighlight();
   }
 
+  // ======= Binned heatmap (single-cell maps) =======
+
+  /** The parent's cell -> bin aggregation for the current colouring (set with every recolor). */
+  public setBinColorer(c: BinColorer | null): void {
+    this.binColorer = c;
+    this.refreshHeatmap();
+  }
+
+  private scheduleHeatmap(): void {
+    if (this.currentDrawnShape !== 'heatmap') return;
+    if (this.heatTimer) clearTimeout(this.heatTimer);
+    this.heatTimer = setTimeout(() => this.refreshHeatmap(), 80);
+  }
+
+  /** Bin circumradius in data units at the current zoom, or null when bins would hold too few cells (show the cells). */
+  private heatBinRadius(): number | null {
+    const proj = this.currentProjection;
+    const layout = this.currentLayout;
+    if (!proj || !layout) return null;
+    const r = HEAT_BIN_SCREEN_R / (proj.scale() * this.currentTransform.k);
+    // Area per cell from the local density rule (7 cells within the 6th-neighbour distance).
+    const areaPerCell = (Math.PI * layout.d6 * layout.d6) / 7;
+    const cellsPerBin = (1.5 * Math.sqrt(3) * r * r) / areaPerCell;
+    return cellsPerBin >= HEAT_MIN_CELLS_PER_BIN ? r : null;
+  }
+
+  /** Redraws the bins for the current zoom (only those in view), or hands over to the cells when zoomed in far enough. */
+  private refreshHeatmap(): void {
+    if (this.heatTimer) { clearTimeout(this.heatTimer); this.heatTimer = null; }
+    const ctx = this.lastRenderCtx;
+    const proj = this.currentProjection;
+    const layer = this.heatLayer;
+    if (!layer || !this.g) return;
+    const r = this.currentDrawnShape === 'heatmap' ? this.heatBinRadius() : null;
+    const wasActive = this.heatmapActive;
+    this.heatmapActive = r !== null;
+    this.cdr.markForCheck();
+    if (!ctx || !proj || r === null) {
+      layer.selectAll('*').remove();
+      this.g.style('visibility', null);
+      // Zoomed in past the bins: the Xenium overview skipped the cells while the bins covered them, draw them now.
+      if (wasActive && ctx?.isXenium) this.refreshViewportCells();
+      return;
+    }
+    this.g.style('visibility', 'hidden');
+    const features = ctx.isXenium ? ctx.fullFeatures : ctx.features;
+    const colorer: BinColorer = this.binColorer
+      ?? { kind: 'color', color: (d) => (this.fillAccessor ? this.fillAccessor(d) : '#ccc') };
+    const activeColorer: BinColorer = ctx.selectedView === 'bivariate_overlay' && this.bivariateFill
+      ? { kind: 'color', color: this.bivariateFill }
+      : colorer;
+    // Bins in view (+ one bin margin), in data coordinates.
+    const t = this.currentTransform;
+    const a = proj.invert!(t.invert([0, 0]) as [number, number]);
+    const b = proj.invert!(t.invert([1000, 1000]) as [number, number]);
+    const view = a && b ? {
+      minX: Math.min(a[0], b[0]) - 2 * r, maxX: Math.max(a[0], b[0]) + 2 * r,
+      minY: Math.min(a[1], b[1]) - 2 * r, maxY: Math.max(a[1], b[1]) + 2 * r,
+    } : null;
+    const bins = computeHeatBins(features, r, activeColorer, view);
+    const k = proj.scale();
+    this.zone.runOutsideAngular(() => {
+      layer.selectAll<SVGPathElement, HeatBin>('path')
+        .data(bins)
+        .join('path')
+        .attr('d', (d) => {
+          const p = proj([d.x, d.y]) as [number, number] | null;
+          // Slightly larger than the tiling size so neighbouring bins leave no hairline seams.
+          return p ? heatBinPath(p[0], p[1], r * k * 1.01) : '';
+        })
+        .attr('fill', (d) => d.fill)
+        .style('cursor', 'default')
+        .on('mouseover', (event: MouseEvent, d: HeatBin) => this.binOver(event, d))
+        .on('mousemove', (event: MouseEvent) => this.mouseMove(event))
+        .on('mouseleave', () => { this.hoveredHexInfo = null; this.cdr.detectChanges(); });
+    });
+  }
+
+  private binOver(event: MouseEvent, d: HeatBin): void {
+    this.hoveredHexInfo = {
+      barcode: '',
+      propertyName: this.legendInfo?.title || this.selectedView || 'Value',
+      value: d.label,
+      binCells: d.n,
+      binDetail: d.detail,
+    };
+    this.updateTooltipPos(event);
+    this.cdr.detectChanges();
+  }
+
   public renderHexagons(ctx: HexagonRenderContext): void {
     this.lastRenderCtx = ctx;
     const width = 1000;
@@ -1087,11 +1201,15 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     // Spot geometry is rebuilt from centers + the measured spacing of the FULL dataset (the
     // Xenium base layer is downsampled, its spacing would be meaningless).
     const layout = measureSpotLayout(ownFeatures, ctx.coordScale ?? 1);
+    const shape = drawnShape(ctx.spotShape, layout.kind);
+    this.currentLayout = layout;
+    this.currentDrawnShape = shape;
+    this.layoutKind = layout.kind;
     this.currentPathGenerator = makeSpotPathGenerator(
-      ctx.spotShape, layout, (p) => projection(p) as [number, number] | null, projection.scale(),
+      shape, layout, (p) => projection(p) as [number, number] | null, projection.scale(),
     );
     const pathGenerator = this.currentPathGenerator;
-    const spotPx = typicalSpotDiameter(ctx.spotShape, layout) * projection.scale();
+    const spotPx = typicalSpotDiameter(shape, layout) * projection.scale();
     this.strokeScale = Math.min(1, Math.max(0.3, spotPx / 8));
 
     if (ctx.isXenium) {
@@ -1121,6 +1239,10 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       const num = this.toNumber(value);
       return Number.isFinite(num) ? ctx.continuousColorScale(num) : '#ccc';
     };
+
+    // Heatmap: decide first whether the bins are shown at this zoom, so the Xenium viewport sampler below skips the cells
+    // the bins cover.
+    this.heatmapActive = shape === 'heatmap' && this.heatBinRadius() !== null;
 
     this.zone.runOutsideAngular(() => {
     // This <svg> is reused across datasets: drop paths the other render mode left behind (plain
@@ -1183,6 +1305,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       if (this.viewportTimer) { clearTimeout(this.viewportTimer); this.viewportTimer = null; }
       this.refreshViewportCells();
     }
+    this.refreshHeatmap();
     // Note: initDetailWindow/hideDetailWindow/bindDetailWindowInteractions are NOT called here —
     // the original calls them from loadAndRenderData, before renderHexagons, as part of Xenium
     // setup. The parent redirects that same call sequence to this instance's public methods.
