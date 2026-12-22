@@ -1,6 +1,4 @@
-![SWARM](all_yellow_cursive_white.svg)
-
-# SWARM
+<h1><img src="swarm_logo.png" alt="" height="48" align="absmiddle"> SWARM</h1>
 
 SWARM (Spatial Transcriptomics Webtool for Analysis of Regulation on a Map) is a code-free web tool for studying gene regulation in spatial transcriptomics data. It shows regulatory scores computed on the measured data and on mapped single-cell or multiome data as layers of one tissue map, and compares RNA-based regulatory activity with chromatin accessibility.
 
