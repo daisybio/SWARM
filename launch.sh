@@ -5,7 +5,7 @@
 #   SWARM_DEV_DATASETS="gbm_at10_4a_mapped heart_d8_ra_mapped" ./launch.sh
 #   SWARM_REGISTRY=true ./launch.sh  # ask which datasets to load, as the server does
 #
-# Python: conda env "swarm-dev" (created once, see DEVELOPER.md / the mamba command below),
+# Python: conda env "swarm-dev" (created once, see the mamba command below),
 # else whatever `python` is on PATH (devcontainer).
 # Data: backend/data is gitignored; datasets listed in SWARM_DEV_DATASETS are symlinked into it
 # from SWARM_DEV_DATA_SRC. Machine-specific settings (SWARM_DEV_DATA_SRC, SWARM_DEV_DATASETS, ...)
@@ -20,7 +20,7 @@
 #   CONDA_PKGS_DIRS=~/.conda/pkgs mamba create -n swarm-dev -c conda-forge --override-channels \
 #     python=3.12 numpy pandas scipy scikit-learn scanpy anndata h5py pyarrow geopandas fastapi \
 #     uvicorn python-multipart simplejson pydantic python-dotenv dask pip && \
-#   uv pip install --python ~/.conda/envs/swarm-dev/bin/python fastapi-sessions geojson
+#   uv pip install --python python fastapi-sessions geojson
 
 set -euo pipefail
 
@@ -30,12 +30,12 @@ BASEDIR=$(cd "$(dirname "$0")" && pwd)
 BACKEND_PORT=${SWARM_PORT:-3000}
 FRONTEND_PORT=${SWARM_FRONTEND_PORT:-4201}
 DATA_SRC=${SWARM_DEV_DATA_SRC:-}
-DATASETS=${SWARM_DEV_DATASETS:-"gbm_at10_4a_mapped gbm_at10_4a_dissociated"}
+DATASETS=${SWARM_DEV_DATASETS:-"gbm_at10_4a_mapped gbm_at10_4a_dissociated gbm_at10_4a_mapped_sponge_tcga gbm_at10_4a_dissociated_sponge_tcga gbm_at10_2a_mapped gbm_at10_2a_dissociated gbm_at3_3c_mapped gbm_at3_3c_dissociated gbm_at11_1a_mapped gbm_at11_1a_dissociated"}
 export SWARM_REGISTRY=${SWARM_REGISTRY:-false}
 
 PY=python
-if [ -x "$HOME/.conda/envs/swarm-dev/bin/python" ]; then
-  PY="$HOME/.conda/envs/swarm-dev/bin/python"
+if [ -x "python" ]; then
+  PY="python"
 fi
 
 for port in "$BACKEND_PORT" "$FRONTEND_PORT"; do
@@ -56,9 +56,10 @@ if [ -d "$DATA_SRC" ]; then
       echo "linked dataset $d"
     fi
   done
-  # The backend loads these too while the registry is off
-  export SWARM_DEV_DATASETS="$DATASETS"
 fi
+# The backend loads these too while the registry is off (folders already in backend/data count,
+# linked or not; missing ones are skipped with a message)
+export SWARM_DEV_DATASETS="$DATASETS"
 
 # One BLAS/OpenMP thread per process: this is a shared machine.
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-2} OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-2} \

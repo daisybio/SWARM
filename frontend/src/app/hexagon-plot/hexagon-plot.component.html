@@ -223,20 +223,27 @@
             </mat-tab>
 
             <mat-tab label="Group Contrast">
-              <app-group-contrast-panel #contrastPanelMain [isCompare]="false" [datasetId]="selectedDataset?.id" [mapView]="selectedView"
+              <app-group-contrast-panel #contrastPanelMain [isCompare]="false" [datasetId]="selectedDataset?.id" [mapView]="selectedView" [categoryColors]="contrastColorsMain"
                 (groupingSelected)="onContrastGroupingSelected($event, false)" (defaultGroupingReady)="onContrastDefaultGrouping($event, false)"
                 (showRequest)="onContrastShow($event, false)"></app-group-contrast-panel>
+            </mat-tab>
+
+            <mat-tab label="Spatial Gradient">
+              <app-spatial-gradient-panel #gradientPanelMain [isCompare]="false" [datasetId]="selectedDataset?.id" [mapView]="selectedView"
+                (groupingSelected)="onContrastGroupingSelected($event, false)" (defaultGroupingReady)="onContrastDefaultGrouping($event, false, 'Spatial Gradient')"
+                (showRequest)="onContrastShow($event, false)"></app-spatial-gradient-panel>
             </mat-tab>
 
           </mat-tab-group>
         </mat-tab>
 
-        <mat-tab label="RNA Regulatory Scores">
-          <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', false)" class="no-data">This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</div>
-          <mat-tab-group [style.display]="isCategoryDataMissing('RNA Regulatory Scores', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+        <mat-tab label="Regulatory Activity (RNA)">
+          <div *ngIf="isCategoryDataMissing('Regulatory Activity (RNA)', false)" class="no-data">This dataset doesn't include RNA-based TF or ceRNA activity scores.</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('Regulatory Activity (RNA)', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
-            <mat-tab label="Regulatory Scores" [disabled]="!propertyAvailable('regulatory_scores')">
-              <app-regulatory-scores-panel *ngIf="selectedView === 'regulatory_scores'" [isCompare]="false"
+            <mat-tab label="TF Activity" [disabled]="!hasTfEnrichment(false) && !propertyAvailable('tf_activity', false) && !propertyAvailable('cell_comp_tf_activity_similarity', false)">
+              <app-regulatory-scores-panel *ngIf="isTfActivityShown(false)" network="genie3" [networkInfo]="regulatoryNetwork(tfMethod(false) === 'ulm' ? 'tf_ulm' : 'tf_enrichment', false)"
+                [method]="tfMethod(false)" [hasEnrichment]="hasTfEnrichment(false)" [selectionOverride]="tfSelectionOverride(false)" [isCompare]="false"
                 [selectedRegulatoryScore]="selectedRegulatoryScore" [regulatoryScoreDisplayMode]="regulatoryScoreDisplayMode"
                 [genie3TableData]="getRegulatoryTableData('genie3', false)"
                 [spongeTableData]="getRegulatoryTableData('sponge', false)"
@@ -255,9 +262,81 @@
                 (tableLoadingChange)="onTableLoadingChange($event)"
                 (geneSelected)="onGeneSelectedFromTable({ gene: $event.gene, action: $event.action }, $event.networkType, false)"
                 (globalFeaturesUpdated)="updateHexColors()" (cellFeaturesUpdated)="repaintBothViews()"
-                (globalScoresTutorialRequested)="globalRegulatoryScoresTutorial()"
-                (networkScoresTutorialRequested)="networkRegulatoryScoresTutorial()"
-                (cellScoresTutorialRequested)="cellRegulatoryScoresTutorial()"
+                (globalScoresTutorialRequested)="globalRegulatoryScoresTutorial('genie3')"
+                (networkScoresTutorialRequested)="networkRegulatoryScoresTutorial('genie3')"
+                (cellScoresTutorialRequested)="cellRegulatoryScoresTutorial('genie3')"
+                (graphsPanelOpened)="onRegulatoryGraphsPanelOpened(false)"
+                (selectedGeneSetGenie3Change)="selectedGeneSetGenie3 = $event; onGeneSetChange(false)"
+                (selectedGeneSetSpongeChange)="selectedGeneSetSponge = $event; onGeneSetChange(false)"
+                (genie3WeightCutoffChange)="genie3WeightCutoff = $event" (genie3MinEdgesChange)="genie3MinEdges = $event"
+                (genie3SliderChanged)="onSliderChangeGenie3(false)"
+                (spongePValueCutoffChange)="spongePValueCutoff = $event" (spongeMinEdgesChange)="spongeMinEdges = $event"
+                (spongeSliderChanged)="onSliderChangeSponge(false)"
+                (analyzeInGProfilerRequested)="analyzeGeneSetInGProfiler($event)">
+                <div panelSwitch class="tf-method-switch" *ngIf="hasTfEnrichment(false) && propertyAvailable('tf_activity', false)">
+                  <mat-button-toggle-group [value]="tfMethod(false)" (change)="onTfMethodChange($event.value, false)" aria-label="TF activity method" hideSingleSelectionIndicator>
+                    <mat-button-toggle value="enrichment">Enrichment (AUCell, GSVA, ssGSEA, VIPER)</mat-button-toggle>
+                    <mat-button-toggle value="ulm">Linear model (ULM)</mat-button-toggle>
+                  </mat-button-toggle-group>
+                  <button mat-icon-button type="button" class="hx-info-btn" aria-label="About the two TF activity methods"
+                    [matTooltip]="infoService.getScoreInfo('tf_method_switch') || ''" matTooltipPosition="below">
+                    <mat-icon>help_outline</mat-icon>
+                  </button>
+                </div>
+                <app-regulatory-tables-panel ulmSummary kind="tf_activity" [showSelectionBox]="false" [isCompare]="false" [meta]="meta"
+                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
+                  (itemSelected)="onTfTableItemSelected($event.event, $event.view, 'tf_activity', false)"
+                  (tableLoadingChange)="onTableLoadingChange($event)"
+                  (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
+                <mat-expansion-panel extraSections class="tf-by-celltype-panel" *ngIf="propertyAvailable('cell_comp_tf_activity_similarity', false)"
+                  [expanded]="selectedView === 'cell_comp_tf_activity_similarity'">
+                  <mat-expansion-panel-header>
+                    <span class="hx-title-with-info">
+                      TF Activity by Cell Type
+                      <button mat-icon-button type="button" class="hx-info-btn" [matTooltip]="infoService.getScoreInfo('cell_comp_tf_activity') || ''"
+                        matTooltipPosition="above" (click)="$event.stopPropagation()">
+                        <mat-icon>help_outline</mat-icon>
+                      </button>
+                    </span>
+                  </mat-expansion-panel-header>
+                  <app-regulatory-tables-panel kind="cell_comp_tf_activity" [showSelectionBox]="false" [isCompare]="false" [meta]="meta"
+                    [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
+                    (itemSelected)="onTfTableItemSelected($event.event, $event.view, 'cell_comp_tf_activity_similarity', false)"
+                    (tableLoadingChange)="onTableLoadingChange($event)"
+                    (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
+                </mat-expansion-panel>
+              </app-regulatory-scores-panel>
+            </mat-tab>
+
+            <mat-tab label="Edge Evidence" [disabled]="!hasTfEnrichment(false) && !propertyAvailable('tf_activity', false)">
+              <app-edge-evidence-panel [datasetId]="selectedDataset?.id" [isCompare]="false" [features]="features"
+                [initialTf]="selectedGeneSetGenie3" [networkInfo]="regulatoryNetwork('tf_enrichment', false)" [ulmNetworkInfo]="regulatoryNetwork('tf_ulm', false)"
+                (showTarget)="onEdgeEvidenceShowTarget($event, false)"></app-edge-evidence-panel>
+            </mat-tab>
+
+            <mat-tab label="ceRNA Module Activity" [disabled]="!hasCernaScores(false)">
+              <app-regulatory-scores-panel *ngIf="isRegulatoryNetworkShown('sponge', false)" network="sponge" [networkInfo]="regulatoryNetwork('cerna', false)" [isCompare]="false"
+                [selectedRegulatoryScore]="selectedRegulatoryScore" [regulatoryScoreDisplayMode]="regulatoryScoreDisplayMode"
+                [genie3TableData]="getRegulatoryTableData('genie3', false)"
+                [spongeTableData]="getRegulatoryTableData('sponge', false)"
+                [genie3ActionColumns]="getRegulatoryActionColumns('genie3', false)"
+                [spongeActionColumns]="getRegulatoryActionColumns('sponge', false)"
+                [genie3EmptyMessage]="getRegulatoryEmptyMessage('genie3', false)"
+                [spongeEmptyMessage]="getRegulatoryEmptyMessage('sponge', false)" [features]="features"
+                [datasetId]="selectedDataset?.id" [genie3Elements]="genie3Elements" [spongeElements]="spongeElements"
+                [selectedGeneSetGenie3]="selectedGeneSetGenie3" [selectedGeneSetSponge]="selectedGeneSetSponge"
+                [genie3SliderData]="genie3SliderData" [genie3WeightCutoff]="genie3WeightCutoff"
+                [genie3MinEdges]="genie3MinEdges" [isLoadingGenie3]="isLoadingGenie3" [spongeSliderData]="spongeSliderData"
+                [spongePValueCutoff]="spongePValueCutoff" [spongeMinEdges]="spongeMinEdges"
+                [isLoadingSponge]="isLoadingSponge" [selectedCell]="selectedCell" [genie3RawData]="genie3RawData"
+                [spongeRawData]="spongeRawData"
+                (regulatoryScoreDisplayModeChange)="regulatoryScoreDisplayMode = $event; onRegulatoryDisplayModeChange(false)"
+                (tableLoadingChange)="onTableLoadingChange($event)"
+                (geneSelected)="onGeneSelectedFromTable({ gene: $event.gene, action: $event.action }, $event.networkType, false)"
+                (globalFeaturesUpdated)="updateHexColors()" (cellFeaturesUpdated)="repaintBothViews()"
+                (globalScoresTutorialRequested)="globalRegulatoryScoresTutorial('sponge')"
+                (networkScoresTutorialRequested)="networkRegulatoryScoresTutorial('sponge')"
+                (cellScoresTutorialRequested)="cellRegulatoryScoresTutorial('sponge')"
                 (graphsPanelOpened)="onRegulatoryGraphsPanelOpened(false)"
                 (selectedGeneSetGenie3Change)="selectedGeneSetGenie3 = $event; onGeneSetChange(false)"
                 (selectedGeneSetSpongeChange)="selectedGeneSetSponge = $event; onGeneSetChange(false)"
@@ -268,16 +347,6 @@
                 (analyzeInGProfilerRequested)="analyzeGeneSetInGProfiler($event)"></app-regulatory-scores-panel>
             </mat-tab>
 
-            <mat-tab label="TF Activity" [disabled]="!propertyAvailable('tf_activity')">
-              <div *ngIf="selectedView === 'tf_activity'">
-                <app-regulatory-tables-panel kind="tf_activity" [isCompare]="false" [meta]="meta"
-                  [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
-                  (itemSelected)="onItemSelected($event.event, $event.view)"
-                  (tableLoadingChange)="onTableLoadingChange($event)"
-                  (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
-              </div>
-            </mat-tab>
-
           </mat-tab-group>
         </mat-tab>
 
@@ -285,19 +354,43 @@
           <div *ngIf="isCategoryDataMissing('ATAC / Multiome', false)" class="no-data">This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</div>
           <mat-tab-group [style.display]="isCategoryDataMissing('ATAC / Multiome', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
-            <mat-tab label="ChromVar spatial correlation : Moran's I / Geary's C"
-              [disabled]="!propertyAvailable('chromvar_total_sum')">
-              <app-chromvar-correlation-panel [isCompare]="false" [moranIData]="meta['chromvar_moranI']"
-                [gearyCData]="meta['chromvar_gearyC']" [features]="features" [datasetId]="selectedDataset?.id"
-                (tableLoadingChange)="onTableLoadingChange($event)"
-                (featuresUpdated)="updateHexColors()"></app-chromvar-correlation-panel>
-            </mat-tab>
-
-            <mat-tab label="Differential Motif Activity" [disabled]="!this.meta['diff_motif_activity_top_motifs']">
-              <app-differential-motif-activity-panel
-                [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"
-                #dmaPanelMain [mapView]="selectedView" (showRequest)="onDmaShow($event, false)" (groupingSelected)="onDmaGroupingSelected($event, false)"
-                (defaultGroupingReady)="onDmaDefaultGrouping($event, false)"></app-differential-motif-activity-panel>
+            <mat-tab label="Motif Activity"
+              [disabled]="!propertyAvailable('chromvar_total_sum') && !meta['diff_motif_activity_top_motifs']">
+              <div class="selected-gene-info motif-selection-box">
+                <strong>Current selection</strong>
+                <button mat-icon-button type="button" class="hx-info-btn"
+                  aria-label="How ChromVAR spot scores are computed (mass-normalised)"
+                  [matTooltip]="infoService.getScoreInfo('chromvar_motif_activity') || ''" matTooltipPosition="below">
+                  <mat-icon>info_outline</mat-icon>
+                </button><br>
+                <ng-container *ngIf="motifSelection(false) as sel">
+                  Score: {{ sel.score }}<br>
+                  {{ sel.indexLabel }}: {{ sel.item || 'None' }}
+                </ng-container>
+              </div>
+              <mat-accordion class="motif-activity-sections">
+                <mat-expansion-panel *ngIf="propertyAvailable('chromvar_total_sum')"
+                  [expanded]="motifSection(false) === 'summary'" (opened)="onMotifSectionOpened('summary', false)">
+                  <mat-expansion-panel-header>
+                    <span class="hx-title-with-info">All Spots: Summary</span>
+                  </mat-expansion-panel-header>
+                  <app-chromvar-correlation-panel [isCompare]="false" [showSelectionBox]="false" (motifShown)="onChromvarMotifShown($event, false)"
+                    [moranIData]="meta['chromvar_moranI']" [gearyCData]="meta['chromvar_gearyC']"
+                    [features]="features" [datasetId]="selectedDataset?.id"
+                    (tableLoadingChange)="onTableLoadingChange($event)"
+                    (featuresUpdated)="updateHexColors()"></app-chromvar-correlation-panel>
+                </mat-expansion-panel>
+                <mat-expansion-panel *ngIf="meta['diff_motif_activity_top_motifs']"
+                  [expanded]="motifSection(false) === 'group'" (opened)="onMotifSectionOpened('group', false)">
+                  <mat-expansion-panel-header>
+                    <span class="hx-title-with-info">By Group: Differential Activity</span>
+                  </mat-expansion-panel-header>
+                  <app-differential-motif-activity-panel
+                    [topMotifs]="meta['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(false)"
+                    #dmaPanelMain [mapView]="selectedView" (showRequest)="onDmaShow($event, false)" (groupingSelected)="onDmaGroupingSelected($event, false)"
+                    (defaultGroupingReady)="onDmaDefaultGrouping($event, false)"></app-differential-motif-activity-panel>
+                </mat-expansion-panel>
+              </mat-accordion>
             </mat-tab>
 
             <mat-tab label="Footprints" [disabled]="footprintPlotUrls.length === 0 && availableMotifs.length === 0">
@@ -322,10 +415,9 @@
                 (grnGraphFilterChange)="onChangeGrnGraphFilter($event, false)"></app-grn-evaluation-panel>
             </mat-tab>
 
+            <!-- "GRN Evaluation - On Demand" tab hidden for now (it only showed "This feature will come").
+                 To re-enable: add the tab back here and to TAB_CATEGORIES in hexagon-plot.component.ts.
             <mat-tab label="GRN Evaluation - On Demand">
-              <!-- On-demand GRN evaluation deactivated for now; panel kept below for re-enabling. -->
-              <p class="grn-on-demand-coming-soon" style="padding: 16px;">This feature will come.</p>
-              <!--
               <app-grn-evaluation-on-demand-panel [isCompare]="false" [(obsKey)]="onDemandGrnParams.obsKey"
                 [(cluster)]="onDemandGrnParams.cluster" [(name)]="onDemandGrnParams.name"
                 [(geneSet)]="onDemandGrnParams.geneSet" [(usePriorGrn)]="onDemandGrnParams.usePriorGrn"
@@ -338,32 +430,29 @@
                 (selectedRunChange)="onSelectGrnRun($event, false)" (refreshRunsRequested)="loadOnDemandGrnRuns(false)"
                 (tableLoadingChange)="onTableLoadingChange($event)" (graphFilterChange)="onChangeGrnGraphFilter($event, false)"
                 (registerRequested)="registerOnDemandGrnRun(false)"></app-grn-evaluation-on-demand-panel>
-              -->
             </mat-tab>
+            -->
 
           </mat-tab-group>
         </mat-tab>
 
-        <mat-tab label="LIANA+">
-          <div *ngIf="isCategoryDataMissing('LIANA+', false)" class="no-data">This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</div>
-          <mat-tab-group [style.display]="isCategoryDataMissing('LIANA+', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
+        <mat-tab label="Cell–Cell Communication">
+          <div *ngIf="isCategoryDataMissing('Cell–Cell Communication', false)" class="no-data">This dataset doesn't include ligand–receptor scores.</div>
+          <mat-tab-group [style.display]="isCategoryDataMissing('Cell–Cell Communication', false) ? 'none' : null" #innerTabGroupMain (selectedTabChange)="onTabChange($event)" preserveContent="true" dynamicHeight="false">
 
-            <mat-tab label="Ligand-Receptor Relationships" [disabled]="!propertyAvailable('ligand_receptor_relationships')">
+            <mat-tab label="Ligand–Receptor Pairs" [disabled]="!propertyAvailable('ligand_receptor_relationships', false)">
               <div *ngIf="selectedView === 'ligand_receptor_relationships'">
                 <app-regulatory-tables-panel kind="ligand_receptor" [isCompare]="false" [meta]="meta"
                   [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
-                  [showGlobalScores]="showGlobalLigandReceptorScores"
-                  (showGlobalScoresChange)="showGlobalLigandReceptorScores = $event"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
                   (featuresUpdated)="updateHexColors()"></app-regulatory-tables-panel>
               </div>
             </mat-tab>
 
-            <mat-tab label="Cell Composition TF Activity"
-              [disabled]="!propertyAvailable('cell_comp_tf_activity_similarity')">
-              <div *ngIf="selectedView === 'cell_comp_tf_activity_similarity'">
-                <app-regulatory-tables-panel kind="cell_comp_tf_activity" [isCompare]="false" [meta]="meta"
+            <mat-tab label="Ligand–Receptor Programs" [disabled]="!propertyAvailable('ligand_receptor_relationships', false) || !meta['nmf_factors']">
+              <div *ngIf="selectedView === 'ligand_receptor_relationships'">
+                <app-regulatory-tables-panel kind="ligand_receptor_programs" [isCompare]="false" [meta]="meta"
                   [selectedItemMap]="selectedItemByView" [shownItemMap]="getShownItemMap(false)" [features]="features" [datasetId]="selectedDataset?.id"
                   (itemSelected)="onItemSelected($event.event, $event.view)"
                   (tableLoadingChange)="onTableLoadingChange($event)"
@@ -535,20 +624,99 @@
               </mat-tab>
 
               <mat-tab label="Group Contrast">
-                <app-group-contrast-panel #contrastPanelCompare [isCompare]="true" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [mapView]="selectedCompareView"
+                <app-group-contrast-panel #contrastPanelCompare [isCompare]="true" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [mapView]="selectedCompareView" [categoryColors]="contrastColorsCompare"
                   (groupingSelected)="onContrastGroupingSelected($event, true)" (defaultGroupingReady)="onContrastDefaultGrouping($event, true)"
                   (showRequest)="onContrastShow($event, true)"></app-group-contrast-panel>
+              </mat-tab>
+
+              <mat-tab label="Spatial Gradient">
+                <app-spatial-gradient-panel #gradientPanelCompare [isCompare]="true" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [mapView]="selectedCompareView"
+                  (groupingSelected)="onContrastGroupingSelected($event, true)" (defaultGroupingReady)="onContrastDefaultGrouping($event, true, 'Spatial Gradient')"
+                  (showRequest)="onContrastShow($event, true)"></app-spatial-gradient-panel>
               </mat-tab>
 
             </mat-tab-group>
           </mat-tab>
 
-          <mat-tab label="RNA Regulatory Scores">
-            <div *ngIf="isCategoryDataMissing('RNA Regulatory Scores', true)" class="no-data">This dataset doesn't include RNA-based regulatory network scores (TF-GRN/SPONGE).</div>
-            <mat-tab-group [style.display]="isCategoryDataMissing('RNA Regulatory Scores', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+          <mat-tab label="Regulatory Activity (RNA)">
+            <div *ngIf="isCategoryDataMissing('Regulatory Activity (RNA)', true)" class="no-data">This dataset doesn't include RNA-based TF or ceRNA activity scores.</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('Regulatory Activity (RNA)', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
-              <mat-tab label="Regulatory Scores" [disabled]="!propertyAvailable('regulatory_scores', true)">
-                <app-regulatory-scores-panel *ngIf="selectedCompareView === 'regulatory_scores'" [isCompare]="true"
+              <mat-tab label="TF Activity" [disabled]="!hasTfEnrichment(true) && !propertyAvailable('tf_activity', true) && !propertyAvailable('cell_comp_tf_activity_similarity', true)">
+                <app-regulatory-scores-panel *ngIf="isTfActivityShown(true)" network="genie3" [networkInfo]="regulatoryNetwork(tfMethod(true) === 'ulm' ? 'tf_ulm' : 'tf_enrichment', true)"
+                [method]="tfMethod(true)" [hasEnrichment]="hasTfEnrichment(true)" [selectionOverride]="tfSelectionOverride(true)" [isCompare]="true"
+                  [selectedRegulatoryScore]="selectedRegulatoryScoreCompare"
+                  [regulatoryScoreDisplayMode]="regulatoryScoreDisplayModeCompare"
+                  [genie3TableData]="getRegulatoryTableData('genie3', true)"
+                  [spongeTableData]="getRegulatoryTableData('sponge', true)"
+                  [genie3ActionColumns]="getRegulatoryActionColumns('genie3', true)"
+                  [spongeActionColumns]="getRegulatoryActionColumns('sponge', true)"
+                  [genie3EmptyMessage]="getRegulatoryEmptyMessage('genie3', true)"
+                  [spongeEmptyMessage]="getRegulatoryEmptyMessage('sponge', true)" [features]="compareFeatures"
+                  [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [genie3Elements]="genie3ElementsCompare"
+                  [spongeElements]="spongeElementsCompare" [selectedGeneSetGenie3]="selectedGeneSetGenie3Compare"
+                  [selectedGeneSetSponge]="selectedGeneSetSpongeCompare" [genie3SliderData]="genie3SliderDataCompare"
+                  [genie3WeightCutoff]="genie3WeightCutoffCompare" [genie3MinEdges]="genie3MinEdgesCompare"
+                  [isLoadingGenie3]="isLoadingGenie3Compare" [spongeSliderData]="spongeSliderDataCompare"
+                  [spongePValueCutoff]="spongePValueCutoffCompare" [spongeMinEdges]="spongeMinEdgesCompare"
+                  [isLoadingSponge]="isLoadingSpongeCompare" [selectedCell]="selectedCellCompare"
+                  [genie3RawData]="genie3RawDataCompare" [spongeRawData]="spongeRawDataCompare"
+                  (regulatoryScoreDisplayModeChange)="regulatoryScoreDisplayModeCompare = $event; onRegulatoryDisplayModeChange(true)"
+                  (tableLoadingChange)="onTableLoadingChange($event)"
+                  (geneSelected)="onGeneSelectedFromTable({ gene: $event.gene, action: $event.action }, $event.networkType, true)"
+                  (globalFeaturesUpdated)="repaintBothViews()" (cellFeaturesUpdated)="repaintBothViews()"
+                  (graphsPanelOpened)="onRegulatoryGraphsPanelOpened(true)"
+                  (selectedGeneSetGenie3Change)="selectedGeneSetGenie3Compare = $event; onGeneSetChange(true)"
+                  (selectedGeneSetSpongeChange)="selectedGeneSetSpongeCompare = $event; onGeneSetChange(true)"
+                  (genie3WeightCutoffChange)="genie3WeightCutoffCompare = $event"
+                  (genie3MinEdgesChange)="genie3MinEdgesCompare = $event" (genie3SliderChanged)="onSliderChangeGenie3(true)"
+                  (spongePValueCutoffChange)="spongePValueCutoffCompare = $event"
+                  (spongeMinEdgesChange)="spongeMinEdgesCompare = $event"
+                  (spongeSliderChanged)="onSliderChangeSponge(true)">
+                  <div panelSwitch class="tf-method-switch" *ngIf="hasTfEnrichment(true) && propertyAvailable('tf_activity', true)">
+                    <mat-button-toggle-group [value]="tfMethod(true)" (change)="onTfMethodChange($event.value, true)" aria-label="TF activity method" hideSingleSelectionIndicator>
+                      <mat-button-toggle value="enrichment">Enrichment (AUCell, GSVA, ssGSEA, VIPER)</mat-button-toggle>
+                      <mat-button-toggle value="ulm">Linear model (ULM)</mat-button-toggle>
+                    </mat-button-toggle-group>
+                    <button mat-icon-button type="button" class="hx-info-btn" aria-label="About the two TF activity methods"
+                      [matTooltip]="infoService.getScoreInfo('tf_method_switch') || ''" matTooltipPosition="below">
+                      <mat-icon>help_outline</mat-icon>
+                    </button>
+                  </div>
+                  <app-regulatory-tables-panel ulmSummary kind="tf_activity" [showSelectionBox]="false" [isCompare]="true" [meta]="metaCompare"
+                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
+                    [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
+                    (itemSelected)="onTfTableItemSelected($event.event, $event.view, 'tf_activity', true)"
+                    (tableLoadingChange)="onTableLoadingChange($event)"
+                    (featuresUpdated)="repaintBothViews()"></app-regulatory-tables-panel>
+                  <mat-expansion-panel extraSections class="tf-by-celltype-panel" *ngIf="propertyAvailable('cell_comp_tf_activity_similarity', true)"
+                    [expanded]="selectedCompareView === 'cell_comp_tf_activity_similarity'">
+                    <mat-expansion-panel-header>
+                      <span class="hx-title-with-info">
+                        TF Activity by Cell Type
+                        <button mat-icon-button type="button" class="hx-info-btn" [matTooltip]="infoService.getScoreInfo('cell_comp_tf_activity') || ''"
+                          matTooltipPosition="above" (click)="$event.stopPropagation()">
+                          <mat-icon>help_outline</mat-icon>
+                        </button>
+                      </span>
+                    </mat-expansion-panel-header>
+                    <app-regulatory-tables-panel kind="cell_comp_tf_activity" [showSelectionBox]="false" [isCompare]="true" [meta]="metaCompare"
+                      [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures" [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
+                      (itemSelected)="onTfTableItemSelected($event.event, $event.view, 'cell_comp_tf_activity_similarity', true)"
+                      (tableLoadingChange)="onTableLoadingChange($event)"
+                      (featuresUpdated)="repaintBothViews()"></app-regulatory-tables-panel>
+                  </mat-expansion-panel>
+                </app-regulatory-scores-panel>
+              </mat-tab>
+
+              <mat-tab label="Edge Evidence" [disabled]="!hasTfEnrichment(true) && !propertyAvailable('tf_activity', true)">
+                <app-edge-evidence-panel [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id" [isCompare]="true" [features]="compareFeatures"
+                  [initialTf]="selectedGeneSetGenie3Compare" [networkInfo]="regulatoryNetwork('tf_enrichment', true)" [ulmNetworkInfo]="regulatoryNetwork('tf_ulm', true)"
+                  (showTarget)="onEdgeEvidenceShowTarget($event, true)"></app-edge-evidence-panel>
+              </mat-tab>
+
+              <mat-tab label="ceRNA Module Activity" [disabled]="!hasCernaScores(true)">
+                <app-regulatory-scores-panel *ngIf="isRegulatoryNetworkShown('sponge', true)" network="sponge" [networkInfo]="regulatoryNetwork('cerna', true)" [isCompare]="true"
                   [selectedRegulatoryScore]="selectedRegulatoryScoreCompare"
                   [regulatoryScoreDisplayMode]="regulatoryScoreDisplayModeCompare"
                   [genie3TableData]="getRegulatoryTableData('genie3', true)"
@@ -579,18 +747,6 @@
                   (spongeSliderChanged)="onSliderChangeSponge(true)"></app-regulatory-scores-panel>
               </mat-tab>
 
-              <mat-tab label="TF Activity"
-                [disabled]="!propertyAvailable('tf_activity', true)">
-                <div *ngIf="selectedCompareView === 'tf_activity'">
-                  <app-regulatory-tables-panel kind="tf_activity" [isCompare]="true" [meta]="metaCompare"
-                    [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
-                    [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
-                    (itemSelected)="onItemSelected($event.event, $event.view, true)"
-                    (tableLoadingChange)="onTableLoadingChange($event)"
-                    (featuresUpdated)="repaintBothViews()"></app-regulatory-tables-panel>
-                </div>
-              </mat-tab>
-
             </mat-tab-group>
           </mat-tab>
 
@@ -598,19 +754,43 @@
             <div *ngIf="isCategoryDataMissing('ATAC / Multiome', true)" class="no-data">This dataset doesn't include ATAC-seq / multiome data, so chromatin accessibility, motif, and footprinting analyses aren't available.</div>
             <mat-tab-group [style.display]="isCategoryDataMissing('ATAC / Multiome', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
-              <mat-tab label="ChromVar spatial correlation : Moran's I / Geary's C"
-                [disabled]="!propertyAvailable('chromvar_total_sum', true)">
-                <app-chromvar-correlation-panel [isCompare]="true" [moranIData]="metaCompare['chromvar_moranI']"
-                  [gearyCData]="metaCompare['chromvar_gearyC']" [features]="compareFeatures"
-                  [datasetId]="selectedDatasetCompare?.id" (tableLoadingChange)="onTableLoadingChange($event)"
-                  (featuresUpdated)="updateHexColors('#hexbin-compare')"></app-chromvar-correlation-panel>
-              </mat-tab>
-
-              <mat-tab label="Differential Motif Activity" [disabled]="!this.metaCompare['diff_motif_activity_top_motifs']">
-                <app-differential-motif-activity-panel
-                  [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"
-                  #dmaPanelCompare [mapView]="selectedCompareView" (showRequest)="onDmaShow($event, true)" (groupingSelected)="onDmaGroupingSelected($event, true)"
-                  (defaultGroupingReady)="onDmaDefaultGrouping($event, true)"></app-differential-motif-activity-panel>
+              <mat-tab label="Motif Activity"
+                [disabled]="!propertyAvailable('chromvar_total_sum', true) && !metaCompare['diff_motif_activity_top_motifs']">
+                <div class="selected-gene-info motif-selection-box">
+                  <strong>Current selection</strong>
+                  <button mat-icon-button type="button" class="hx-info-btn"
+                    aria-label="How ChromVAR spot scores are computed (mass-normalised)"
+                    [matTooltip]="infoService.getScoreInfo('chromvar_motif_activity') || ''" matTooltipPosition="below">
+                    <mat-icon>info_outline</mat-icon>
+                  </button><br>
+                  <ng-container *ngIf="motifSelection(true) as sel">
+                    Score: {{ sel.score }}<br>
+                    {{ sel.indexLabel }}: {{ sel.item || 'None' }}
+                  </ng-container>
+                </div>
+                <mat-accordion class="motif-activity-sections">
+                  <mat-expansion-panel *ngIf="propertyAvailable('chromvar_total_sum', true)"
+                    [expanded]="motifSection(true) === 'summary'" (opened)="onMotifSectionOpened('summary', true)">
+                    <mat-expansion-panel-header>
+                      <span class="hx-title-with-info">All Spots: Summary</span>
+                    </mat-expansion-panel-header>
+                    <app-chromvar-correlation-panel [isCompare]="true" [showSelectionBox]="false" (motifShown)="onChromvarMotifShown($event, true)"
+                      [moranIData]="metaCompare['chromvar_moranI']" [gearyCData]="metaCompare['chromvar_gearyC']"
+                      [features]="compareFeatures" [datasetId]="selectedDatasetCompare?.id"
+                      (tableLoadingChange)="onTableLoadingChange($event)"
+                      (featuresUpdated)="updateHexColors('#hexbin-compare')"></app-chromvar-correlation-panel>
+                  </mat-expansion-panel>
+                  <mat-expansion-panel *ngIf="metaCompare['diff_motif_activity_top_motifs']"
+                    [expanded]="motifSection(true) === 'group'" (opened)="onMotifSectionOpened('group', true)">
+                    <mat-expansion-panel-header>
+                      <span class="hx-title-with-info">By Group: Differential Activity</span>
+                    </mat-expansion-panel-header>
+                    <app-differential-motif-activity-panel
+                      [topMotifs]="metaCompare['diff_motif_activity_top_motifs']" [motifInfo]="motifInfo(true)"
+                      #dmaPanelCompare [mapView]="selectedCompareView" (showRequest)="onDmaShow($event, true)" (groupingSelected)="onDmaGroupingSelected($event, true)"
+                      (defaultGroupingReady)="onDmaDefaultGrouping($event, true)"></app-differential-motif-activity-panel>
+                  </mat-expansion-panel>
+                </mat-accordion>
               </mat-tab>
 
               <mat-tab label="Footprints"
@@ -638,10 +818,9 @@
                   (grnGraphFilterChange)="onChangeGrnGraphFilter($event, true)"></app-grn-evaluation-panel>
               </mat-tab>
 
+              <!-- "GRN Evaluation - On Demand" tab hidden for now (it only showed "This feature will come").
+                   To re-enable: add the tab back here and to TAB_CATEGORIES in hexagon-plot.component.ts.
               <mat-tab label="GRN Evaluation - On Demand">
-                <!-- On-demand GRN evaluation deactivated for now; panel kept below for re-enabling. -->
-                <p class="grn-on-demand-coming-soon" style="padding: 16px;">This feature will come.</p>
-                <!--
                 <app-grn-evaluation-on-demand-panel [isCompare]="true" [(obsKey)]="onDemandGrnParams.obsKey"
                   [(cluster)]="onDemandGrnParams.cluster" [(name)]="onDemandGrnParams.name"
                   [(geneSet)]="onDemandGrnParams.geneSet" [(usePriorGrn)]="onDemandGrnParams.usePriorGrn"
@@ -654,34 +833,30 @@
                   (selectedRunChange)="onSelectGrnRun($event, true)" (refreshRunsRequested)="loadOnDemandGrnRuns(true)"
                   (tableLoadingChange)="onTableLoadingChange($event)" (graphFilterChange)="onChangeGrnGraphFilter($event, true)"
                   (registerRequested)="registerOnDemandGrnRun(true)"></app-grn-evaluation-on-demand-panel>
-                -->
               </mat-tab>
+              -->
 
             </mat-tab-group>
           </mat-tab>
 
-          <mat-tab label="LIANA+">
-            <div *ngIf="isCategoryDataMissing('LIANA+', true)" class="no-data">This dataset doesn't include LIANA+ ligand-receptor or cell-composition scores.</div>
-            <mat-tab-group [style.display]="isCategoryDataMissing('LIANA+', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
+          <mat-tab label="Cell–Cell Communication">
+            <div *ngIf="isCategoryDataMissing('Cell–Cell Communication', true)" class="no-data">This dataset doesn't include ligand–receptor scores.</div>
+            <mat-tab-group [style.display]="isCategoryDataMissing('Cell–Cell Communication', true) ? 'none' : null" #innerTabGroupCompare (selectedTabChange)="onTabChange($event,true)" preserveContent="true" dynamicHeight="false">
 
-              <mat-tab label="Ligand-Receptor Relationships"
-                [disabled]="!propertyAvailable('ligand_receptor_relationships', true)">
+              <mat-tab label="Ligand–Receptor Pairs" [disabled]="!propertyAvailable('ligand_receptor_relationships', true)">
                 <div *ngIf="selectedCompareView === 'ligand_receptor_relationships'">
                   <app-regulatory-tables-panel kind="ligand_receptor" [isCompare]="true" [meta]="metaCompare"
                     [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
-                    [showGlobalScores]="showGlobalLigandReceptorScores"
-                    (showGlobalScoresChange)="showGlobalLigandReceptorScores = $event"
                     (itemSelected)="onItemSelected($event.event, $event.view, true)"
                     (tableLoadingChange)="onTableLoadingChange($event)"
                     (featuresUpdated)="repaintBothViews()"></app-regulatory-tables-panel>
                 </div>
               </mat-tab>
 
-              <mat-tab label="Cell Composition TF Activity"
-                [disabled]="!propertyAvailable('cell_comp_tf_activity_similarity', true)">
-                <div *ngIf="selectedCompareView === 'cell_comp_tf_activity_similarity'">
-                  <app-regulatory-tables-panel kind="cell_comp_tf_activity" [isCompare]="true" [meta]="metaCompare"
+              <mat-tab label="Ligand–Receptor Programs" [disabled]="!propertyAvailable('ligand_receptor_relationships', true) || !metaCompare['nmf_factors']">
+                <div *ngIf="selectedCompareView === 'ligand_receptor_relationships'">
+                  <app-regulatory-tables-panel kind="ligand_receptor_programs" [isCompare]="true" [meta]="metaCompare"
                     [selectedItemMap]="selectedItemByViewCompare" [shownItemMap]="getShownItemMap(true)" [features]="compareFeatures"
                     [datasetId]="selectedDatasetCompare?.id || selectedDataset?.id"
                     (itemSelected)="onItemSelected($event.event, $event.view, true)"

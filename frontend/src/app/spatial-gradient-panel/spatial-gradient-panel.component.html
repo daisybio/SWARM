@@ -1,0 +1,174 @@
+<h4 class="hx-title-with-info">
+  Spatial Gradient
+  <button mat-icon-button type="button" class="hx-info-btn" matTooltipPosition="above"
+    matTooltip="Shows how every feature of a layer changes with the distance to a reference region, for example pathway activity with growing distance from the fibrous stroma. Distance is measured to the nearest spot of the region, in spot pitches (the spacing of neighbouring spots). This is an exploratory analysis: use it to describe gradients and find candidates, not to confirm them.">
+    <mat-icon>help_outline</mat-icon>
+  </button>
+</h4>
+
+<div *ngIf="isLoadingOptions" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading options…</div>
+<div *ngIf="optionsError" class="no-data">{{ optionsError }}</div>
+
+<ng-container *ngIf="options && !optionsError">
+  <div *ngIf="!options.has_coordinates || !options.layers.length" class="no-data">
+    This dataset has no spatial coordinates or no score layer, so there is no gradient to compute.
+  </div>
+
+  <div *ngIf="options.has_coordinates && options.layers.length" class="controls">
+    <div class="mode-toggle">
+      <mat-button-toggle-group [value]="regionType" (change)="setRegionType($event.value)" aria-label="Reference region">
+        <mat-button-toggle value="classes" [disabled]="!options.groupings.length"
+          matTooltip="The reference region is one or more classes of a grouping, e.g. annotated stroma.">Region from classes</mat-button-toggle>
+        <mat-button-toggle value="score"
+          matTooltip="The reference region is the spots with the highest values of a score, e.g. hypoxia. Features related to that score then change with distance by construction: descriptive use only. A column that holds only 0 and 1, e.g. an annotated zone or a hotspot, is used as it is: its spots with value 1 are the region.">Region from a score or 0/1 column</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+
+    <div class="row">
+      <mat-form-field *ngIf="options.groupings.length && regionType === 'classes'" appearance="fill">
+        <mat-label>Group by</mat-label>
+        <mat-select [value]="groupCol" (selectionChange)="onGroupColChange($event.value)">
+          <mat-option *ngFor="let g of options.groupings" [value]="g.column">{{ label(g.column) }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field *ngIf="regionType === 'classes'" appearance="fill">
+        <mat-label>Reference region</mat-label>
+        <mat-select multiple placeholder="Choose one or more classes" [value]="regionLevels" (selectionChange)="onRegionLevels($event.value)">
+          <mat-option *ngFor="let l of levels" [value]="l.name">{{ l.name }} (n={{ l.n }})</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <ng-container *ngIf="regionType === 'score'">
+        <mat-form-field appearance="fill" class="compact-field">
+          <mat-label>Score or 0/1 column</mat-label>
+          <input matInput type="text" placeholder="Type to search, e.g. Hypoxia" [value]="scoreText" #scoreInput autocomplete="off"
+            (input)="onScoreInput(scoreInput.value)" [matAutocomplete]="scoreAuto" />
+          <mat-autocomplete #scoreAuto="matAutocomplete" [displayWith]="hitName" (optionSelected)="onScorePicked($event.option.value)"
+            class="gradient-score-panel">
+            <mat-optgroup *ngFor="let g of scoreGroups" [label]="g.label">
+              <mat-option *ngFor="let h of g.hits" [value]="h" [matTooltip]="h.name" matTooltipPosition="right" matTooltipShowDelay="400">{{ hitShort(h) }}<ng-container *ngIf="zeroOneN(h.id) as n"> (n={{ n }})</ng-container></mat-option>
+            </mat-optgroup>
+          </mat-autocomplete>
+        </mat-form-field>
+        <mat-form-field *ngIf="zeroOneN(scoreFeature?.id) === undefined" appearance="fill" class="narrow">
+          <mat-label>Highest</mat-label>
+          <mat-select [value]="regionTop" (selectionChange)="regionTop = $event.value; clearResult()">
+            <mat-option *ngFor="let t of TOP_OPTIONS" [value]="t">{{ t }} % of spots</mat-option>
+          </mat-select>
+        </mat-form-field>
+      </ng-container>
+    </div>
+    <div *ngIf="regionType === 'score' && scoreError" class="note">{{ scoreError }}</div>
+    <div *ngIf="regionType === 'score' && zeroOneN(scoreFeature?.id) as n" class="note">0/1 column: its {{ n }} spots with value 1 are the region.</div>
+
+    <div class="row">
+      <mat-form-field appearance="fill">
+        <mat-label>Spots to test</mat-label>
+        <mat-select [value]="testedValue" (selectionChange)="onTestedChange($event.value)">
+          <mat-option value="outside">All spots outside the region</mat-option>
+          <mat-option value="all">Whole section (region = distance 0)</mat-option>
+          <ng-container *ngIf="regionType === 'classes'">
+            <mat-option *ngFor="let l of testableLevels" [value]="'level:' + l.name">Only {{ l.name }} (n={{ l.n }})</mat-option>
+          </ng-container>
+          <ng-container *ngIf="regionType === 'score'">
+            <mat-optgroup *ngFor="let g of options.groupings" [label]="'Only one class of ' + label(g.column)">
+              <mat-option *ngFor="let l of g.levels" [value]="scoreTestedValue(g.column, l.name)">Only {{ l.name }} (n={{ l.n }})</mat-option>
+            </mat-optgroup>
+          </ng-container>
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field appearance="fill">
+        <mat-label>Layer</mat-label>
+        <mat-select [value]="category" (selectionChange)="category = $event.value; clearResult()"
+          [matTooltip]="layerDescription" matTooltipPosition="above" matTooltipShowDelay="400">
+          <mat-option *ngFor="let l of options.layers" [value]="l.category" [matTooltip]="l.description || ''"
+            matTooltipPosition="right" matTooltipShowDelay="300">{{ l.label }} ({{ l.n_features }})</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+
+    <div class="row">
+      <mat-form-field *ngIf="options.methods.length > 1" appearance="fill">
+        <mat-label>Method</mat-label>
+        <mat-select [value]="methodId" (selectionChange)="setMethod($event.value)" [matTooltip]="method?.description || ''"
+          matTooltipPosition="above" matTooltipShowDelay="400">
+          <mat-option *ngFor="let m of options.methods" [value]="m.id" [matTooltip]="m.description" matTooltipPosition="right"
+            matTooltipShowDelay="300">{{ m.label }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field *ngIf="method?.draws as d" appearance="fill" class="narrow">
+        <mat-label>{{ d.label }}</mat-label>
+        <mat-select [value]="draws" (selectionChange)="draws = $event.value; clearResult()" [matTooltip]="method?.description || ''"
+          matTooltipPosition="above" matTooltipShowDelay="400">
+          <mat-option *ngFor="let n of d.options" [value]="n">{{ n }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <div class="checks">
+        <mat-checkbox [checked]="adjustDepth" (change)="adjustDepth = $event.checked; clearResult()" [disabled]="!depthAvailable || isRunning"
+          [matTooltip]="depthAvailable ? 'Adjust for sequencing depth (' + options.depth_columns.join(', ') + '): library size differs between tissue regions and drives many scores.' : 'This dataset has no sequencing-depth column (n_counts / n_genes).'">
+          Adjust for sequencing depth
+        </mat-checkbox>
+        <mat-checkbox [checked]="adjustComposition" (change)="adjustComposition = $event.checked; clearResult()" [disabled]="!compositionAvailable || isRunning"
+          [matTooltip]="compositionAvailable ? 'Adjust for the inferred cell-type composition (' + options.composition_table + ').' : 'This dataset has no cell-type composition table.'">
+          Adjust for cell-type composition
+        </mat-checkbox>
+      </div>
+      <button mat-flat-button color="primary" type="button" (click)="run()" [disabled]="!canRun">Run gradient</button>
+    </div>
+    <div *ngIf="!regionReady" class="note">Choose the reference region from which the distance is measured.</div>
+  </div>
+</ng-container>
+
+<div *ngIf="isRunning" class="hint"><mat-spinner diameter="18"></mat-spinner> Computing…</div>
+<div *ngIf="runError" class="no-data">{{ runError }}</div>
+
+<ng-container *ngIf="result && !isRunning">
+  <div class="summary">
+    Distance to <strong>{{ result.region.label }}</strong> (n={{ result.region.n_region }}), tested on
+    <strong>{{ result.region.tested_label }}</strong> (n={{ result.region.n_tested }}) · {{ result.label }}
+    <div class="note">{{ adjustmentNote }} {{ drawsNote }} q = BH within the layer ({{ result.features.length }} features).
+      <span *ngIf="disagree"> In {{ disagree }} features the raw means near and far point the other way than the adjusted {{ result.method.effect_label }}: the covariates explain the raw difference.</span>
+      <span *ngIf="result.dropped.length" [matTooltip]="result.dropped.join(', ')"> {{ result.dropped.length }} features left out (constant, a covariate, or the region's own score; hover for the list).</span>
+    </div>
+  </div>
+  <div class="caveats">
+    <p><strong>Exploratory.</strong> {{ result.method.caveat }}</p>
+    <p *ngFor="let n of result.notes" class="warn"><mat-icon>warning_amber</mat-icon><span>{{ n }}</span></p>
+    <p *ngIf="options?.st_stage === 'mapped'" class="warn"><mat-icon>warning_amber</mat-icon><span>This dataset holds mapped values: its cells were placed by their RNA. A gradient of a chromatin score here shows that the score follows the RNA; it is not an independent spatial measurement.</span></p>
+  </div>
+
+  <div class="view-toggle">
+    <mat-button-toggle-group [value]="resultView" (change)="setView($event.value)" aria-label="Result view">
+      <mat-button-toggle value="table" matTooltip="Every feature with its numbers">Table</mat-button-toggle>
+      <mat-button-toggle value="effect" matTooltip="All features at a glance; click a row for its profile">Overview</mat-button-toggle>
+      <mat-button-toggle value="profile" matTooltip="Mean of each feature in bins of distance">Profiles</mat-button-toggle>
+      <mat-button-toggle value="region" matTooltip="The reference region and the distance of every tested spot">Distance map</mat-button-toggle>
+    </mat-button-toggle-group>
+  </div>
+
+  <app-table [style.display]="resultView === 'table' ? null : 'none'" [data]="tableData" [indexColumnLabel]="'Feature'" [columnInfoOverrides]="columnInfo"
+    [customActions]="customActions" [customActive]="activeShown" (customAction)="onCustomAction($event)"></app-table>
+
+  <app-gradient-effect-plot *ngIf="resultView === 'effect'" [rows]="effectRows" [effectLabel]="result.method.effect_label"
+    [intervalLabel]="result.method.interval_label" [selectedId]="highlightId" (rowClicked)="plotFeature($event)"></app-gradient-effect-plot>
+
+  <ng-container *ngIf="resultView === 'profile'">
+    <div *ngIf="profileLoading" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading the profiles…</div>
+    <div *ngIf="profileError" class="no-data">{{ profileError }}</div>
+    <ng-container *ngIf="!profileError && profilePanels.length">
+      <app-gradient-profile-plot [panels]="profilePanels" [bins]="profileBins" [bandLabel]="bandLabel" [highlightId]="highlightId"></app-gradient-profile-plot>
+      <div class="more">
+        <span>{{ profilePanels.length }} of {{ result.features.length }} features, in the table's order.</span>
+        <button *ngIf="profileMore > 0" type="button" class="link" (click)="moreProfiles()" [disabled]="profileLoading">Show {{ profileMore }} more</button>
+      </div>
+      <div class="note">Raw values, not adjusted for covariates. Bins hold nearly equal numbers of spots (spots at the same distance stay in one bin) and are labelled with their mean distance.
+        <ng-container *ngIf="bandLabel">The grey band is drawn for each bin on its own, so one of the {{ profileBins.length }} bins often leaves it by chance; judge a gradient by its p and q, not by the band.</ng-container>
+      </div>
+    </ng-container>
+  </ng-container>
+
+  <ng-container *ngIf="resultView === 'region'">
+    <div *ngIf="regionLoading" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading the distance map…</div>
+    <div *ngIf="regionError" class="no-data">{{ regionError }}</div>
+    <app-gradient-region-map *ngIf="regionMap" [data]="regionMap"></app-gradient-region-map>
+  </ng-container>
+</ng-container>

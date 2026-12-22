@@ -1,0 +1,11 @@
+<div class="consent-banner" *ngIf="visible" role="dialog" aria-label="Usage statistics">
+  <p>
+    May we count your visit? SWARM uses Matomo, hosted at TUM, without cookies and with shortened IP addresses,
+    to see how the tool is used. Nothing is recorded unless you accept.
+    <button type="button" class="consent-link" (click)="openPrivacy.emit()">Privacy Policy</button>
+  </p>
+  <div class="consent-actions">
+    <button type="button" class="consent-btn" (click)="decline()">Decline</button>
+    <button type="button" class="consent-btn" (click)="accept()">Accept</button>
+  </div>
+</div>

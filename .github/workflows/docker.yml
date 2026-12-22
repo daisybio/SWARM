@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@v4
 
       # Images go to the registry namespace of the account the workflow runs in (daisybio, or the
-      # owner of a fork such as strasserle/swarm, whose token cannot write daisybio's images).
+      # owner of a fork whose token cannot write daisybio's images).
       # Image names must be lower case.
       - name: Image owner
         id: owner

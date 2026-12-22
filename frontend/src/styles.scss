@@ -39,34 +39,16 @@ body {
 
 /* Override Material Theme to Orange and Yellow */
 
-/* Primary color - Orange for buttons with black text */
+/* Material colour="primary" / "accent": theme hues only. Text buttons no longer take their fill from it -- every
+   text button has the one SWARM button look (see "Buttons" below); icon buttons keep the orange icon colour. */
 .mat-mdc-button.mat-primary,
-.mat-mdc-raised-button.mat-primary,
-.mat-mdc-flat-button.mat-primary,
-.mat-mdc-icon-button.mat-primary,
-.mat-mdc-stroked-button.mat-primary {
+.mat-mdc-icon-button.mat-primary {
   --mdc-theme-primary: #ff9800 !important;
-
-  &.mdc-button--raised,
-  &.mdc-button--unelevated {
-    background-color: var(--swarm-primary) !important;
-    color: black !important;
-  }
 }
 
-/* Accent color - Yellow for lines and accents */
 .mat-mdc-button.mat-accent,
-.mat-mdc-raised-button.mat-accent,
-.mat-mdc-flat-button.mat-accent,
-.mat-mdc-icon-button.mat-accent,
-.mat-mdc-stroked-button.mat-accent {
+.mat-mdc-icon-button.mat-accent {
   --mdc-theme-secondary: #fabc36 !important;
-
-  &.mdc-button--raised,
-  &.mdc-button--unelevated {
-    background-color: var(--swarm-accent) !important;
-    color: black !important;
-  }
 }
 
 /* Form fields - yellow borders/lines */
@@ -127,26 +109,17 @@ body {
   border-color: var(--swarm-accent) !important;
 }
 
-/* Button toggles (mat-button-toggle-group) - orange selected state, everywhere */
-.mat-button-toggle-checked {
-  background-color: var(--swarm-primary) !important;
-
-  .mat-button-toggle-label-content {
-    color: white !important;
-  }
-}
-
-/* Spot-shape selector under the map: compact segmented control, same height/rhythm as the
-   neighbouring toolbar buttons (30px, 0.5rem margin, 8px radius). */
-.spot-shape-toggle.mat-button-toggle-group {
-  flex-shrink: 0;
+/* ------------------------------------------------------------------------------------------
+   Toggles: every mat-button-toggle-group is the compact segmented control of the map's spot-shape
+   selector (Circles / Hexagons): 30px, 8px radius, white segments with a slate divider, the same
+   soft blue shadow as the toolbar buttons, the chosen segment orange with a white label.
+   ------------------------------------------------------------------------------------------ */
+.mat-button-toggle-group.mat-button-toggle-group-appearance-standard {
   --mat-standard-button-toggle-height: 30px;
   --mat-standard-button-toggle-shape: 8px;
   --mat-standard-button-toggle-text-color: var(--swarm-text);
   --mat-standard-button-toggle-background-color: var(--swarm-bg-card);
   --mat-standard-button-toggle-divider-color: var(--swarm-border);
-  margin: 0.5rem;
-  align-self: center;
   border-color: var(--swarm-border);
   box-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
 
@@ -171,6 +144,151 @@ body {
   .mat-button-toggle:not(.mat-button-toggle-checked):not(.mat-button-toggle-disabled):hover {
     background-color: var(--swarm-bg-hover);
   }
+}
+
+.mat-button-toggle-checked {
+  background-color: var(--swarm-primary) !important;
+
+  .mat-button-toggle-label-content {
+    color: white !important;
+  }
+}
+
+/* The spot-shape selector itself: sits in the map toolbar row next to the 30px buttons. */
+.spot-shape-toggle.mat-button-toggle-group {
+  flex-shrink: 0;
+  margin: 0.5rem;
+  align-self: center;
+}
+
+/* ------------------------------------------------------------------------------------------
+   Buttons: one look for every action button, the map's Compare button (hexagon-plot.component.scss,
+   .basic-button + #compare-button): yellow, bold black label, 30px high, 8px radius, soft blue
+   shadow, grey when disabled. A switched-on button (.active) turns orange with a white label, like the
+   chosen segment of a toggle. Plain <button>s take it with class="swarm-button"; Material text buttons
+   (mat-flat-button, mat-raised-button, mat-stroked-button) get it automatically. Not for icon buttons,
+   the header bar, the table's pills (Show / On map, paging) or chips (mark those class="chip-button").
+   ------------------------------------------------------------------------------------------ */
+.swarm-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 1rem;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--swarm-accent);
+  color: #000;
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
+  cursor: pointer;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+
+  .mat-icon, mat-icon {
+    width: 18px;
+    height: 18px;
+    font-size: 18px;
+    line-height: 18px;
+    color: inherit;
+  }
+
+  &:hover:not([disabled]) {
+    background-color: var(--swarm-primary-hover);
+    box-shadow: 0 4px 12px rgba(11, 116, 193, 0.2);
+  }
+
+  &.active {
+    background-color: var(--swarm-primary);
+    color: #fff;
+  }
+
+  &[disabled] {
+    background-color: #f0f0f0;
+    color: #999;
+    box-shadow: none;
+    cursor: not-allowed;
+  }
+}
+
+.mat-mdc-unelevated-button,
+.mat-mdc-raised-button,
+.mat-mdc-outlined-button {
+  &:not(.chip-button) {
+    --mdc-filled-button-container-color: var(--swarm-accent);
+    --mdc-filled-button-label-text-color: #000;
+    --mdc-filled-button-container-height: 30px;
+    --mdc-filled-button-container-shape: 8px;
+    --mdc-filled-button-label-text-size: 0.9rem;
+    --mdc-filled-button-label-text-weight: 700;
+    --mdc-filled-button-label-text-tracking: normal;
+    --mdc-filled-button-disabled-container-color: #f0f0f0;
+    --mdc-filled-button-disabled-label-text-color: #999;
+    --mat-filled-button-horizontal-padding: 1rem;
+
+    --mdc-protected-button-container-color: var(--swarm-accent);
+    --mdc-protected-button-label-text-color: #000;
+    --mdc-protected-button-container-height: 30px;
+    --mdc-protected-button-container-shape: 8px;
+    --mdc-protected-button-label-text-size: 0.9rem;
+    --mdc-protected-button-label-text-weight: 700;
+    --mdc-protected-button-label-text-tracking: normal;
+    --mdc-protected-button-disabled-container-color: #f0f0f0;
+    --mdc-protected-button-disabled-label-text-color: #999;
+    --mdc-protected-button-container-elevation-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
+    --mdc-protected-button-hover-container-elevation-shadow: 0 4px 12px rgba(11, 116, 193, 0.2);
+    --mdc-protected-button-focus-container-elevation-shadow: 0 4px 12px rgba(11, 116, 193, 0.2);
+    --mdc-protected-button-pressed-container-elevation-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
+    --mdc-protected-button-disabled-container-elevation-shadow: none;
+    --mat-protected-button-horizontal-padding: 1rem;
+
+    --mdc-outlined-button-label-text-color: #000;
+    --mdc-outlined-button-container-height: 30px;
+    --mdc-outlined-button-container-shape: 8px;
+    --mdc-outlined-button-label-text-size: 0.9rem;
+    --mdc-outlined-button-label-text-weight: 700;
+    --mdc-outlined-button-label-text-tracking: normal;
+    --mdc-outlined-button-outline-width: 0;
+    --mdc-outlined-button-disabled-label-text-color: #999;
+    --mat-outlined-button-horizontal-padding: 1rem;
+
+    box-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
+
+    .mat-icon {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+
+    // colour="primary" / "accent" must not tint the label (the global .mat-primary / .mat-accent colour rules)
+    &:not(:disabled) {
+      color: #000 !important;
+    }
+
+    &:disabled {
+      box-shadow: none;
+    }
+
+    &.active:not(:disabled) {
+      --mdc-filled-button-container-color: var(--swarm-primary);
+      --mdc-protected-button-container-color: var(--swarm-primary);
+      background-color: var(--swarm-primary);
+      color: #fff !important;
+    }
+  }
+}
+
+// a stroked (outlined) button has no fill token
+.mat-mdc-outlined-button:not(.chip-button):not(:disabled):not(.active) {
+  background-color: var(--swarm-accent);
+}
+
+.mat-mdc-outlined-button:disabled:not(.chip-button) {
+  background-color: #f0f0f0;
 }
 
 /* Icons - orange for primary, yellow only for icons/svgs */
@@ -278,18 +396,59 @@ svg.mat-accent {
   }
 }
 
-.mat-mdc-select-panel {
+.mat-mdc-select-panel,
+.mat-mdc-autocomplete-panel {
   border-radius: 10px !important;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15) !important;
   padding: 4px !important;
   // Cap the options panel so it can't balloon far past its trigger field on long option labels.
-  max-width: 320px !important;
+  max-width: 280px !important;
 }
 
 .mat-mdc-option {
   border-radius: 6px !important;
-  margin: 2px 4px !important;
-  width: calc(100% - 8px) !important;
+  margin: 1px 2px !important;
+  width: calc(100% - 4px) !important;
+}
+
+/* Opened dropdowns (mat-select and autocomplete): compact rows, option text the same size as the value shown in
+   the closed field (0.77rem, see the compact dropdown block below). */
+.mat-mdc-select-panel,
+.mat-mdc-autocomplete-panel {
+  .mat-mdc-option {
+    box-sizing: border-box;
+    min-height: 28px;
+    padding: 3px 10px;
+    font-size: 0.77rem;
+    line-height: 1.3;
+    letter-spacing: normal;
+  }
+
+  .mat-mdc-optgroup .mat-mdc-option:not(.mat-mdc-option-multiple) {
+    padding-left: 18px;
+  }
+
+  .mat-mdc-optgroup-label {
+    box-sizing: border-box;
+    min-height: 26px;
+    padding: 2px 10px;
+    font-size: 0.7rem;
+    line-height: 1.3;
+    letter-spacing: normal;
+    font-weight: 600;
+  }
+
+  .mat-mdc-option .mat-pseudo-checkbox {
+    transform: scale(0.8);
+  }
+
+  .mat-mdc-option:not(.mat-mdc-option-multiple) .mat-pseudo-checkbox {
+    margin-left: 6px;
+  }
+
+  .mat-mdc-option-multiple .mat-pseudo-checkbox {
+    margin-right: 6px;
+  }
 }
 
 .mat-mdc-option.mat-mdc-option-active,
@@ -304,13 +463,21 @@ svg.mat-accent {
 /* Expansion panel styles */
 .mat-expansion-panel {
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.12), 0 2px 4px rgba(0, 0, 0, 0.08) !important;
-  overflow: visible !important;
+  /* overflow stays Material's own (hidden): it clips the content while a panel opens or closes, which is what makes
+     the animation smooth (with overflow: visible the whole content appeared at once over the panels below) */
 }
 
 .mat-expansion-panel-header {
   min-height: 64px !important;
   height: auto !important;
   padding: 0 24px !important;
+}
+
+/* Sections of a sidebar tab (one mat-accordion per tab): a small margin around the accordion; its panels stay
+   connected as in Angular Material (only an open panel gets spacing) */
+.mat-accordion {
+  display: block;
+  margin: 10px 4px 12px;
 }
 
 /* Expansion panel titles - black text, never yellow */
@@ -779,4 +946,106 @@ body,
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25) !important;
   white-space: normal !important;
   word-break: normal !important;
+}
+
+/* Every dropdown (a mat-select in a filled mat-form-field) gets the compact look of the map controls
+   ("Color hexagons by", hexagon-view.component.scss .row-container): 44px high, small label and value,
+   arrow in the bottom-right corner. Text inputs keep their own size. */
+.mat-mdc-form-field.mat-form-field-appearance-fill:has(.mat-mdc-select) {
+  --mat-form-field-container-height: 44px;
+  --mat-form-field-filled-with-label-container-padding-top: 14px;
+  --mat-form-field-filled-with-label-container-padding-bottom: 4px;
+
+  .mdc-text-field--filled {
+    height: 44px;
+  }
+
+  .mat-mdc-text-field-wrapper,
+  .mdc-text-field--filled {
+    padding-left: 8px;
+    padding-right: 20px;
+    position: relative;
+  }
+
+  .mat-mdc-floating-label {
+    font-size: 0.67rem !important;
+    left: 8px !important;
+  }
+
+  .mat-mdc-select-value-text,
+  .mat-mdc-select-placeholder {
+    font-size: 0.77rem;
+  }
+
+  .mat-mdc-form-field-infix,
+  .mat-mdc-select,
+  .mat-mdc-select-trigger {
+    position: static;
+  }
+
+  .mat-mdc-select-arrow-wrapper {
+    position: absolute;
+    right: 4px;
+    bottom: 7px;
+    width: 14px;
+    height: 14px;
+    transform: scale(0.8);
+  }
+
+  /* No reserved hint/error line under compact dropdowns */
+  .mat-mdc-form-field-subscript-wrapper {
+    display: none;
+  }
+}
+
+/* The compact dropdown look for a text input with autocomplete (e.g. the TF picker of Edge Evidence) */
+.mat-mdc-form-field.mat-form-field-appearance-fill.compact-field {
+  --mat-form-field-container-height: 44px;
+  --mat-form-field-filled-with-label-container-padding-top: 14px;
+  --mat-form-field-filled-with-label-container-padding-bottom: 4px;
+
+  .mdc-text-field--filled {
+    height: 44px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .mat-mdc-floating-label {
+    font-size: 0.67rem !important;
+    left: 8px !important;
+  }
+
+  input.mat-mdc-input-element {
+    font-size: 0.77rem;
+  }
+
+  /* The label is placed relative to the field, so that it lines up with the text (as in the dropdowns) */
+  .mat-mdc-form-field-infix {
+    position: static;
+  }
+
+  .mat-mdc-form-field-subscript-wrapper {
+    display: none;
+  }
+}
+
+/* Network badge inside a panel's "Current selection" box, right-aligned. */
+.selected-gene-info.with-badge {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.selected-gene-info.with-badge > .selection-badge {
+  margin-left: auto;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 60%;
+}
+.selected-gene-info.with-badge > .selection-badge .network-badge {
+  white-space: normal;
+  text-align: right;
+}
+/* The box is width: 100% with padding and a left border: keep it inside the tab instead of overflowing it */
+.selected-gene-info {
+  box-sizing: border-box;
 }

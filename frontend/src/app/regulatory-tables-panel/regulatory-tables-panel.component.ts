@@ -1,3 +1,4 @@
+import { NetworkBadgeComponent, RegulatoryNetworkInfo } from '../network-badge/network-badge.component';
 import { Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { CommonModule } from '@angular/common';
@@ -6,6 +7,7 @@ import { CellFeature } from '../hexagon-view/cell-feature.types';
 
 export type RegulatoryTablesPanelKind =
   | 'ligand_receptor'
+  | 'ligand_receptor_programs'
   | 'cell_comp_tf_activity'
   | 'tf_activity'
   | 'pathway_activity';
@@ -38,6 +40,8 @@ interface RegulatoryTableConfig {
   indexLabel: string;
   /** Score table whose Moran's I / Geary's C are added as columns (rows = its features). */
   autocorrName?: string;
+  /** InfoService score key of the heading's help button. */
+  infoKey: string;
 }
 
 interface RegulatoryTablesPanelConfig {
@@ -45,11 +49,8 @@ interface RegulatoryTablesPanelConfig {
    * must match the selectedView/selectedCompareView string the color-by renderer reads. */
   updateColumn: string;
   primary: RegulatoryTableConfig;
-  /** Only 'ligand_receptor' has a second table (NMF factors), toggled against the primary one. */
-  secondary?: RegulatoryTableConfig;
-  /** Static "Score: ..." text. Omitted for 'ligand_receptor', whose score line is dynamic
-   * (driven by showGlobalScores) and built separately. */
-  scoreLabel?: string;
+  /** "Score: ..." text of the selection box. */
+  scoreLabel: string;
   /** Whether the compare instance's heading gets " Comparison" appended — true for tf_activity/
    * pathway_activity, false for ligand_receptor/cell_comp_tf_activity, matching the original
    * markup's (inconsistent, but faithfully preserved) main/compare heading text. */
@@ -67,16 +68,25 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
       view: 'ligand_receptor_global_scores',
       indexLabel: 'Ligand–Receptor Pair',
       autocorrName: 'ligand_receptor_cosine_similarity',
+      infoKey: 'ligand_receptor',
     },
-    secondary: {
+    scoreLabel: 'Ligand–receptor global scores (LIANA+)',
+    appendComparisonSuffix: false,
+  },
+  // Communication programs: NMF factors of the ligand–receptor scores; they colour the same map view.
+  ligand_receptor_programs: {
+    updateColumn: 'ligand_receptor_relationships',
+    primary: {
       metaKey: 'nmf_factors',
       actionColumns: ['ligand_receptor_NMF_factors'],
-      emptyMessage: 'No ligand-receptor NMF factors loaded',
-      heading: 'Ligand-Receptor NMF Scores',
+      emptyMessage: 'No ligand–receptor programs loaded',
+      heading: 'Ligand–Receptor Programs (NMF Factors)',
       view: 'ligand_receptor_NMF_factors',
-      indexLabel: 'NMF Factor',
+      indexLabel: 'Program (NMF factor)',
       autocorrName: 'ligand_receptor_NMF_factors',
+      infoKey: 'nmf_factors',
     },
+    scoreLabel: 'Ligand–receptor program (LIANA+ NMF factor)',
     appendComparisonSuffix: false,
   },
   cell_comp_tf_activity: {
@@ -84,13 +94,14 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
     primary: {
       metaKey: 'cell_comp_tf_activity_global_scores',
       actionColumns: ['cell_comp_tf_activity_cosine_similarity', 'cell_comp_tf_activity_category'],
-      emptyMessage: 'No cell composition TF activity scores loaded',
-      heading: 'Cell Composition TF Activity Global Scores',
+      emptyMessage: 'No TF activity by cell type scores loaded',
+      heading: 'Cell Type–TF Activity Similarity over All Spots',
       view: 'cell_comp_tf_activity_global_scores',
-      indexLabel: 'TF',
+      indexLabel: 'Cell type ↔ TF',
       autocorrName: 'cell_comp_tf_activity_cosine_similarity',
+      infoKey: 'cell_comp_tf_activity',
     },
-    scoreLabel: 'Cell composition TF activity similarity',
+    scoreLabel: 'Cell type–TF activity similarity (LIANA+)',
     appendComparisonSuffix: false,
   },
   tf_activity: {
@@ -99,12 +110,13 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
       metaKey: 'tf_names',
       actionColumns: ['tf_activity_score_ulm', 'tf_activity_padj_ulm'],
       emptyMessage: 'No TF activity scores loaded',
-      heading: 'TF Activity',
+      heading: 'TF Activity per TF (decoupleR ULM)',
       view: 'tf_activity',
       indexLabel: 'TF',
       autocorrName: 'tf_activity_score_ulm',
+      infoKey: 'tf_activity_ulm',
     },
-    scoreLabel: 'TF activity (ULM)',
+    scoreLabel: 'TF activity (decoupleR ULM)',
     appendComparisonSuffix: true,
   },
   pathway_activity: {
@@ -120,6 +132,7 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
       view: 'pathway_activity',
       indexLabel: 'Pathway',
       autocorrName: 'pathway_activity_score_mlm',
+      infoKey: 'pathway_activity_mlm',
     },
     scoreLabel: 'Pathway activity (MLM)',
     appendComparisonSuffix: true,
@@ -127,16 +140,16 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
 };
 
 /**
- * Renders one of the four structurally-similar "regulatory scores" sidebar tabs — Ligand-Receptor
- * Relationships, Cell Composition TF Activity, TF Activity, and Pathway Activity — for one side
+ * Renders one of the structurally-similar "regulatory scores" tables — Ligand–Receptor Pairs,
+ * Ligand–Receptor Programs, TF Activity by Cell Type, TF Activity (ULM) and Pathway Activity — for one side
  * (main or compare). Extracted from HexagonPlotComponent, which used to hand-duplicate each tab's
  * markup verbatim for main vs. compare.
  *
- * A single `kind`-driven component was chosen over four separate ones: three of the four kinds
- * (cell_comp_tf_activity, tf_activity, pathway_activity) are byte-for-byte the same shape — one
+ * A single `kind`-driven component was chosen over separate ones: every kind is the same shape — one
  * "current selection" readout plus one `<app-table>` — differing only in which meta key/action
- * columns/updateColumn/copy they use. Only 'ligand_receptor' adds a second table (NMF factors)
- * behind a toggle. Centralizing the per-kind strings in one CONFIG map (rather than four templates
+ * columns/updateColumn/copy they use. (The ligand–receptor NMF factors used to be a second table
+ * behind a Global Scores / NMF Factors toggle; they are now their own kind and tab, 'ligand_receptor_programs'.)
+ * Centralizing the per-kind strings in one CONFIG map (rather than four templates
  * each repeating them) is also what surfaces the bugs below as a single fix instead of four.
  *
  * Bugs found in the original markup and fixed here (flagged per refactor convention, not silently):
@@ -154,22 +167,11 @@ const CONFIG: Record<RegulatoryTablesPanelKind, RegulatoryTablesPanelConfig> = {
  *    config regardless of `isCompare`.
  *
  * Preserved as-is (not bugs, just pre-existing quirks kept faithfully):
- * - `showGlobalScores` (kind 'ligand_receptor' only) is a single boolean owned by
- *   HexagonPlotComponent, bound identically into both the main and compare instance — there was
- *   never a separate per-side toggle, so toggling either instance's button already flips both.
- *   Kept as an @Input()/@Output() pair rather than local state so that behavior is unchanged.
  * - Only tf_activity/pathway_activity append " Comparison" to the compare-side heading; the
  *   ligand_receptor and cell_comp_tf_activity headings are identical on both sides.
- * - The ligand_receptor "Selected Index"/"Selected index" readout label capitalization genuinely
- *   differs between the original main (capital I) and compare (lowercase i) markup; reproduced
- *   verbatim via `selectedIndexLabel` rather than normalized, since it has no functional effect.
- * - The ligand_receptor readout pipes each selected item through `json` before falling back with
- *   `||` (so a selection renders quoted, e.g. `"Slc2a1"`); the other three tabs don't. Preserved
- *   verbatim rather than unified, since changing it would change rendered text.
  */
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
-import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { InfoService } from '../info.service';
 import { SessionService } from '../session.service';
@@ -177,7 +179,7 @@ import { SessionService } from '../session.service';
 @Component({
   selector: 'app-regulatory-tables-panel',
   standalone: true,
-  imports: [CommonModule, FilterableTableComponent, MatIconModule, MatButtonModule, MatButtonToggleModule, MatTooltipModule],
+  imports: [CommonModule, FilterableTableComponent, NetworkBadgeComponent, MatIconModule, MatButtonModule, MatTooltipModule],
   templateUrl: './regulatory-tables-panel.component.html',
   styleUrls: ['./regulatory-tables-panel.component.scss'],
 })
@@ -191,7 +193,6 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   /** Table data with the autocorrelation columns merged in. Kept as fields (not getters) so
    * <app-table> only rebuilds when the data really changes. */
   primaryTableData: TableData = [];
-  secondaryTableData: TableData = [];
   /** Autocorrelation per score table name, for the current datasetId. */
   private autocorr: { [name: string]: AutocorrStats } = {};
 
@@ -209,8 +210,14 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   @Input() features: CellFeature[] = [];
   @Input() datasetId?: string;
 
-  @Input() showGlobalScores = true;
-  @Output() showGlobalScoresChange = new EventEmitter<boolean>();
+  /** Network badge in the row below the selection box (TF activity tables; not ligand–receptor) */
+  @Input() showNetworkBadge = false;
+  /** false hides the "Current selection" box (a panel nested in another panel that already shows one). */
+  @Input() showSelectionBox = true;
+  /** The table whose selection the box reports, when the map shows another panel's view (TF Activity
+   * reports TF activity by cell type while that nested table colours the map). Defaults to `kind`. */
+  @Input() selectionKind: RegulatoryTablesPanelKind | null = null;
+  @Input() networkInfo: RegulatoryNetworkInfo | null = null;
 
   /**
    * Emits in place of the original's per-call-site `onItemSelected($event, view[, true])`. The
@@ -227,22 +234,23 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
     return CONFIG[this.kind];
   }
 
-  get hasSecondaryTable(): boolean {
-    return !!this.activeConfig.secondary;
-  }
-
   get selectionLabel(): string {
     return this.isCompare ? 'Comparison selection' : 'Current selection';
   }
 
-  get selectedIndexLabel(): string {
-    return this.kind === 'ligand_receptor' && !this.isCompare ? 'Selected Index' : 'Selected index';
+  get scoreLine(): string {
+    return CONFIG[this.selectionKind ?? this.kind].scoreLabel;
   }
 
-  get scoreLine(): string {
-    return this.kind === 'ligand_receptor'
-      ? (this.showGlobalScores ? 'Global scores' : 'NMF factors')
-      : this.activeConfig.scoreLabel ?? '';
+  get primaryInfoKey(): string {
+    return this.activeConfig.primary.infoKey;
+  }
+
+  /** The item the selection box names: of `selectionKind`'s table when set, else this table's. */
+  get boxSelectedItem(): string | null {
+    if (!this.selectionKind || this.selectionKind === this.kind) return this.primarySelectedItem;
+    const view = CONFIG[this.selectionKind].primary.view;
+    return this.unquoted(this.selectedItemMap[view] ?? this.shownItemMap[view]);
   }
 
   get updateColumn(): string {
@@ -272,7 +280,7 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
   private fetchAutocorrelation(): void {
     const datasetId = this.datasetId;
     if (!datasetId || !this.kind) return;
-    const names = [this.activeConfig.primary.autocorrName, this.activeConfig.secondary?.autocorrName]
+    const names = [this.activeConfig.primary.autocorrName]
       .filter((name): name is string => !!name && !(name in this.autocorr));
     for (const name of names) {
       this.http
@@ -297,9 +305,6 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
     if (!this.kind) return;
     const config = this.activeConfig;
     this.primaryTableData = this.withAutocorrelation(this.primaryData, config.primary.autocorrName);
-    this.secondaryTableData = config.secondary
-      ? this.withAutocorrelation(this.secondaryData, config.secondary.autocorrName)
-      : [];
   }
 
   /** Add Moran's I / Geary's C columns (+ adjusted p-values) to a table's rows. */
@@ -348,33 +353,6 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
     return this.unquoted(this.selectedItemMap[this.activeConfig.primary.view] ?? this.clickedItem[this.activeConfig.primary.view] ?? this.shownItemMap[this.activeConfig.primary.view]);
   }
 
-  get secondaryData(): TableData {
-    const secondary = this.activeConfig.secondary;
-    return (secondary ? this.meta[secondary.metaKey] : undefined) ?? [];
-  }
-
-  get secondaryActionColumns(): string[] {
-    return this.activeConfig.secondary?.actionColumns ?? [];
-  }
-
-  get secondaryEmptyMessage(): string {
-    return this.activeConfig.secondary?.emptyMessage ?? '';
-  }
-
-  get secondaryHeading(): string {
-    const secondary = this.activeConfig.secondary;
-    return secondary ? this.headingFor(secondary) : '';
-  }
-
-  get secondaryIndexLabel(): string {
-    return this.activeConfig.secondary?.indexLabel ?? 'Index';
-  }
-
-  get secondarySelectedItem(): string | null {
-    const secondary = this.activeConfig.secondary;
-    return secondary ? this.unquoted(this.selectedItemMap[secondary.view] ?? this.clickedItem[secondary.view] ?? this.shownItemMap[secondary.view]) : null;
-  }
-
   /** Index values can arrive wrapped in quotes (e.g. "COL3A1^ITGA10_ITGB1"); show them bare. */
   private unquoted(v: string | null | undefined): string | null {
     return typeof v === 'string' ? v.replace(/^["']+|["']+$/g, '') : (v ?? null);
@@ -391,9 +369,4 @@ export class RegulatoryTablesPanelComponent implements OnChanges {
     this.itemSelected.emit({ event, view: this.activeConfig.primary.view });
   }
 
-  onSecondarySelected(event: { gene: string; action: string }): void {
-    const secondary = this.activeConfig.secondary;
-    if (secondary) this.clickedItem[secondary.view] = String(event.gene);
-    if (secondary) this.itemSelected.emit({ event, view: secondary.view });
-  }
 }

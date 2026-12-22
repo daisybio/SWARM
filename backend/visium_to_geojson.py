@@ -670,6 +670,21 @@ if __name__ == "__main__":
     if len(available_grn_score_names) > 0:
         meta_dict["grn_score_names"] = available_grn_score_names
 
+    # Which network each regulatory score family used (tf_enrichment, tf_ulm, cerna), for the
+    # frontend's network badge. Written by the pipeline (merge_outputs.py) or by
+    # scripts/backfill_regulatory_networks.py.
+    networks = spatial_data.uns.get("regulatory_networks")
+    if isinstance(networks, dict) and networks:
+        meta_dict["regulatory_networks"] = {
+            str(k): {
+                "name": str(v.get("name")),
+                "origin": str(v.get("origin")),
+                "signed": bool(v.get("signed")),
+            }
+            for k, v in networks.items()
+            if isinstance(v, dict)
+        }
+
     if (
         "leiden_co_occurrence" in spatial_data.uns
         and "interval" in spatial_data.uns["leiden_co_occurrence"]

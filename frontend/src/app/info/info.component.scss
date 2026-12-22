@@ -145,31 +145,9 @@ code {
 }
 
 .back-btn {
-  background-color: #d0d5dd !important;
-  color: #344054 !important;
-  border-radius: 20px !important;
-  padding: 0.5rem 1.25rem !important;
-  font-weight: 500 !important;
-  font-size: 0.95rem !important;
-  transition: all 0.2s ease !important;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-
-  &:hover {
-    background-color: #b8bdc5 !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12) !important;
-  }
-
-  &:active {
-    background-color: #a0a6b3 !important;
-  }
-
-  mat-icon {
-    font-size: 1.2rem;
-    width: 1.2rem;
-    height: 1.2rem;
-  }
 }
 
 /* Dataset Info Panel */
@@ -230,101 +208,6 @@ code {
   border-radius: 4px;
 }
 
-/* Multiome Features */
-.multiome-features {
-  background: white;
-  border: 1px solid #f0e9e0;
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-
-  h3 {
-    margin-top: 0;
-  }
-}
-
-.feature-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-
-  .feature-item {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-    margin: 0;
-    color: #2c3e50;
-
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 20px;
-      height: 20px;
-      background: #fef3e2;
-      color: #644d1e;
-      border-radius: 50%;
-      font-weight: bold;
-      font-size: 0.85rem;
-      flex-shrink: 0;
-    }
-  }
-}
-
-/* Data Files */
-.data-files,
-.diff-motif-files,
-.footprint-files {
-  background: white;
-  border: 1px solid #f0e9e0;
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-
-  h3 {
-    margin-top: 0;
-  }
-}
-
-.file-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-
-.file-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 8px 0;
-  margin: 0;
-  border-bottom: 1px solid #f0e9e0;
-
-  &:last-child {
-    border-bottom: none;
-  }
-
-  a {
-    color: #f5a623;
-    text-decoration: none;
-    font-weight: 500;
-    transition: color 0.2s;
-
-    &:hover {
-      color: #d68910;
-      text-decoration: underline;
-    }
-  }
-}
-
-.file-label {
-  color: #8b95b0;
-  font-size: 0.85rem;
-  margin-left: 12px;
-  flex-shrink: 0;
-}
-
 /* Info Hint */
 .info-hint {
   background: #fffaee;
@@ -351,9 +234,6 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #644d1e !important;
-  border-color: #e0d4b8 !important;
-  background: #fff !important;
 }
 
 .inventory-filter {
@@ -516,4 +396,195 @@ code {
    own inventory, so they sit slightly recessed from the file/analysis cards above. */
 .inventory-spec {
   background: #fffdf8;
+}
+
+/* --- Folded sections: everything below "About SWARM" is a <details> block, closed by default --- */
+.intro {
+  margin-bottom: 16px;
+
+  h2 {
+    margin-top: 0;
+  }
+}
+
+.quick-start {
+  margin: .5rem 0 .75rem;
+  padding-left: 1.4rem;
+
+  li {
+    margin: .3rem 0;
+  }
+
+  mat-icon {
+    vertical-align: middle;
+    font-size: 1.05rem;
+    width: 1.05rem;
+    height: 1.05rem;
+  }
+}
+
+.fold-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: .75rem 0 0;
+  font-size: .9rem;
+  color: #8a7a5c;
+}
+
+.fold-controls {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+details.fold {
+  margin-top: 12px;
+  padding: 0;
+
+  > summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 14px 18px;
+    cursor: pointer;
+    list-style: none;
+    border-radius: 14px;
+    user-select: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:hover {
+      background: #fffaee;
+    }
+
+    &:focus-visible {
+      outline: 2px solid #f5a623;
+      outline-offset: 2px;
+    }
+  }
+
+  &[open] > summary {
+    border-bottom: 1px solid #f0e9e0;
+    border-radius: 14px 14px 0 0;
+  }
+
+  &[open] > summary .fold-chevron {
+    transform: rotate(180deg);
+  }
+}
+
+.fold-icon {
+  color: #f5a623;
+}
+
+.fold-title {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #2c3e50;
+}
+
+.fold-sub {
+  flex: 1 1 240px;
+  font-size: .88rem;
+  color: #8a7a5c;
+}
+
+.fold-chevron {
+  margin-left: auto;
+  color: #8a7a5c;
+  transition: transform .15s ease;
+}
+
+.fold-body {
+  padding: 8px 18px 16px;
+
+  > h3:first-child {
+    margin-top: 6px;
+  }
+}
+
+/* Second level: one tab category or one method inside a section */
+details.subfold {
+  margin: 8px 0;
+  border: 1px solid #f0e9e0;
+  border-radius: 10px;
+  background: #fffdf8;
+
+  > summary {
+    padding: 9px 14px;
+    cursor: pointer;
+    font-weight: 600;
+    color: #644d1e;
+    border-radius: 10px;
+
+    &:hover {
+      background: #fffaee;
+    }
+
+    &:focus-visible {
+      outline: 2px solid #f5a623;
+      outline-offset: 2px;
+    }
+  }
+
+  > :not(summary) {
+    margin-left: 14px;
+    margin-right: 14px;
+  }
+
+  > :last-child {
+    margin-bottom: 12px;
+  }
+}
+
+.overview-box {
+  margin: 0;
+
+  figcaption {
+    margin-top: 6px;
+    font-size: .85rem;
+    color: #8a7a5c;
+    text-align: center;
+  }
+}
+
+.new-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 7px;
+  border-radius: 9px;
+  font-size: .66rem;
+  font-weight: 600;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  color: #8a4b16;
+  background: #fdece0;
+  border: 1px solid #f3cdb4;
+}
+
+.badge-sample {
+  display: inline-block;
+  font-size: .78rem;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .82rem;
+  padding: 1px 5px;
+  border: 1px solid #d8cfbf;
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: #fff;
 }

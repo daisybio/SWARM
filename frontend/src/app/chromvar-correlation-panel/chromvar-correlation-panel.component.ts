@@ -6,7 +6,7 @@ import { CellFeature } from '../hexagon-view/cell-feature.types';
 type TableData = { [col: string]: { [index: string]: string | number } } | string[];
 
 /**
- * Renders the "ChromVar spatial correlation : Moran's I / Geary's C" sidebar tab for one side
+ * Renders the Moran's I / Geary's C motif table ("All Spots: Summary" section of the Motif Activity tab) for one side
  * (main or compare) — a toggle button switching between the two tables, each scored under the
  * same `chromvar_total_sum` color-by property. Extracted from HexagonPlotComponent, which used
  * to hand-duplicate this markup verbatim for main vs. compare.
@@ -41,6 +41,8 @@ export class ChromvarCorrelationPanelComponent {
   @Input() gearyCData: TableData = [];
   @Input() features: CellFeature[] = [];
   @Input() datasetId?: string;
+  /** Off where the parent shows one selection box for the whole tab (Motif Activity). */
+  @Input() showSelectionBox = true;
 
   /**
    * Relayed from `<app-table>`; the parent is expected to bind updateHexColors() (main) /
@@ -49,6 +51,8 @@ export class ChromvarCorrelationPanelComponent {
    */
   @Output() featuresUpdated = new EventEmitter<void>();
   @Output() tableLoadingChange = new EventEmitter<{ loading: boolean; isCompare: boolean }>();
+  /** The motif(s) a Show / sum of the tables put on the map (comma-separated when summed). */
+  @Output() motifShown = new EventEmitter<string>();
 
   showMoranI = true;
 

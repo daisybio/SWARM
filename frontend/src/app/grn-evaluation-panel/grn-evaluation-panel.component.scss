@@ -8,11 +8,9 @@
   box-sizing: border-box;
 }
 
+// The graph's own SVG draws the only frame (no border or padding here, which made a second box around it)
 .tf-graph-container {
-  background-color: #fff;
-  border-radius: 4px;
   box-sizing: border-box;
-  padding: 8px;
 
   svg {
     width: 100% !important;

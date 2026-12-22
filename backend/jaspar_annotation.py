@@ -1,6 +1,6 @@
 """TF / JASPAR_family / JASPAR_class for motif tables (chromVAR Moran/Geary, differential motif activity). The same function lives in the
 pipeline as swarm_nextflow/bin/swarm_tool_meta.py::add_jaspar_columns (keep both identical; tests: swarm_nextflow/tests/python/
-test_add_jaspar_columns.py). Used by visium_to_geojson.py and scripts/jaspar/patch_motif_tables_jaspar_all.py."""
+test_add_jaspar_columns.py). Used by visium_to_geojson.py."""
 import logging
 import os
 from pathlib import Path

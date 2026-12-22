@@ -72,6 +72,9 @@ import { InfoService } from '../info.service';
   styleUrls: ['./footprint-panel.component.scss'],
 })
 export class FootprintPanelComponent {
+  /** The "Compute New Footprint" section: off until on-demand footprinting is available. */
+  readonly showComputeSection = false;
+
   constructor(public infoService: InfoService) {}
 
   @Input() isCompare = false;

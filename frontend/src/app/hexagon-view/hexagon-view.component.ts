@@ -17,6 +17,8 @@ import { CellFeature } from './cell-feature.types';
 import { BinColorer, HEAT_BIN_SCREEN_R, HEAT_MIN_CELLS_PER_BIN, HeatBin, computeHeatBins, heatBinPath } from './heatmap-bins';
 import { BoundaryEdge, BoundaryLoop, DrawnShape, SpotLayout, SpotLayoutKind, SpotShape, drawnShape, distToLatticeUnion, distToSegment, latticeBoundaryEdges, latticeBoundaryLoops, loopRingPath, makeSpotPathGenerator, measureSpotLayout, outlineGeometry, spotCenter, typicalSpotDiameter } from './spot-geometry';
 import { padjToNegLog10 } from '../padj-transform';
+import { MapSize, MapSizeService } from './map-size.service';
+import { Subscription } from 'rxjs';
 
 export interface HexHoverInfo {
   barcode: string;
@@ -696,7 +698,63 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
    * component's own template state (the hover tooltip) call cdr.detectChanges() for a local
    * check; the click handler re-enters the zone since it drives the rest of the app.
    */
-  constructor(private zone: NgZone, private cdr: ChangeDetectorRef) {}
+  constructor(private zone: NgZone, private cdr: ChangeDetectorRef, private mapSizeService: MapSizeService) {
+    this.mapSizeSub = this.mapSizeService.size$.subscribe(s => {
+      this.mapSize = s;
+      this.cdr.markForCheck();
+    });
+  }
+
+  // ---- Adjustable map frame --------------------------------------------------------------------------------
+  /** Width and height of the map frame in px; shared with the other map (main <-> compare) through MapSizeService. */
+  public mapSize: MapSize = { w: MapSizeService.DEFAULT, h: MapSizeService.DEFAULT };
+  public isMapResizing = false;
+  private mapSizeSub?: Subscription;
+  private mapResizeStart: { x: number; y: number; size: MapSize } | null = null;
+
+  get isMapSizeCustom(): boolean { return this.mapSize.w !== MapSizeService.DEFAULT || this.mapSize.h !== MapSizeService.DEFAULT; }
+
+  onMapGripDown(ev: PointerEvent): void {
+    ev.preventDefault();
+    ev.stopPropagation();
+    (ev.target as HTMLElement).setPointerCapture?.(ev.pointerId);
+    this.mapResizeStart = { x: ev.clientX, y: ev.clientY, size: this.mapSize };
+    this.isMapResizing = true;
+  }
+
+  onMapGripMove(ev: PointerEvent): void {
+    if (!this.mapResizeStart) return;
+    // Single map: width and height follow the drag freely; with Shift held the frame keeps its proportions (scaled by
+    // the average of the two drags). With both maps shown their height is fixed by the window (half each), so only the
+    // width can change: follow the horizontal drag.
+    const { size } = this.mapResizeStart;
+    const dx = ev.clientX - this.mapResizeStart.x;
+    const dy = ev.clientY - this.mapResizeStart.y;
+    if (this.compareMode) {
+      this.mapSizeService.set({ w: size.w + dx, h: size.h });
+    } else if (ev.shiftKey) {
+      const f = 1 + ((dx / size.w) + (dy / size.h)) / 2;
+      this.mapSizeService.set({ w: size.w * f, h: size.h * f });
+    } else {
+      this.mapSizeService.set({ w: size.w + dx, h: size.h + dy });
+    }
+  }
+
+  onMapGripUp(ev: PointerEvent): void {
+    (ev.target as HTMLElement).releasePointerCapture?.(ev.pointerId);
+    this.mapResizeStart = null;
+    this.isMapResizing = false;
+  }
+
+  /** Keyboard access: Left/Right change the width, Up/Down the height, by 40 px; Home restores the default. */
+  onMapGripKey(ev: KeyboardEvent): void {
+    const dw = ev.key === 'ArrowRight' ? 40 : ev.key === 'ArrowLeft' ? -40 : 0;
+    const dh = this.compareMode ? 0 : ev.key === 'ArrowDown' ? 40 : ev.key === 'ArrowUp' ? -40 : 0;
+    if (dw || dh) { ev.preventDefault(); this.mapSizeService.set({ w: this.mapSize.w + dw, h: this.mapSize.h + dh }); }
+    else if (ev.key === 'Home') { ev.preventDefault(); this.mapSizeService.reset(); }
+  }
+
+  resetMapSize(): void { this.mapSizeService.reset(); }
 
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['selectedView'] || changes['legendInfo']) {
@@ -793,6 +851,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     this.legendResizeObserver?.disconnect();
     this.outlineLegendResizeObserver?.disconnect();
     this.scaleBarObserver?.disconnect();
+    this.frameObserver?.disconnect();
+    if (this.frameRaf !== null) cancelAnimationFrame(this.frameRaf);
+    this.mapSizeSub?.unsubscribe();
   }
 
   /** Removes any existing SVG in this instance's container before a fresh createHexagonPlot(). */
@@ -840,6 +901,61 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
     ctx.putImageData(image, 0, 0);
   }
 
+  // ---- Map viewBox: follows the frame's shape ---------------------------------------------------------------
+  /**
+   * The map is drawn in a 1000 x 1000 coordinate system (the projection fits the tissue into it). The <svg>'s viewBox is
+   * not fixed to that square: it is the tissue's box (contentBox) widened or heightened to the shape of the frame, so a
+   * frame of any width : height ratio is filled without stretching (the tissue keeps its real proportions; spots stay
+   * round / regular) and without blank letterbox bands. With a shared scale (compare mode, "same scale") the content box
+   * is the whole square, so both maps keep the same units per pixel.
+   */
+  private contentBox: [number, number, number, number] = [0, 0, 1000, 1000];   // x0, y0, x1, y1
+  /** Current viewBox: x, y, width, height. */
+  private viewBox: [number, number, number, number] = [0, 0, 1000, 1000];
+  private zoomBehavior: d3.ZoomBehavior<SVGSVGElement, unknown> | null = null;
+  private frameObserver: ResizeObserver | null = null;
+  private frameRaf: number | null = null;
+
+  private observeFrame(): void {
+    if (this.frameObserver || typeof ResizeObserver === 'undefined' || !this.hexbinContainerRef?.nativeElement) return;
+    this.frameObserver = new ResizeObserver(() => {
+      if (this.frameRaf !== null) return;
+      this.frameRaf = requestAnimationFrame(() => { this.frameRaf = null; this.updateViewBox(); });
+    });
+    this.frameObserver.observe(this.hexbinContainerRef.nativeElement);
+  }
+
+  /** Sets the viewBox to the content box in the frame's current shape (see contentBox). Cheap: nothing is re-projected. */
+  private updateViewBox(): void {
+    const node = this.svg?.node();
+    if (!node) return;
+    const W = node.clientWidth;
+    const H = node.clientHeight;
+    const [x0, y0, x1, y1] = this.contentBox;
+    let vw = x1 - x0;
+    let vh = y1 - y0;
+    if (W > 0 && H > 0 && vw > 0 && vh > 0) {
+      const r = W / H;
+      if (vw / vh < r) vw = vh * r; else vh = vw / r;
+    }
+    const vb: [number, number, number, number] = [(x0 + x1) / 2 - vw / 2, (y0 + y1) / 2 - vh / 2, vw, vh];
+    if (vb.every((v, i) => Math.abs(v - this.viewBox[i]) < 1e-6) && node.getAttribute('viewBox')) return;
+    this.viewBox = vb;
+    this.svg.attr('viewBox', vb.join(' '));
+    this.zoomBehavior?.extent([[vb[0], vb[1]], [vb[0] + vb[2], vb[1] + vb[3]]]);
+    this.updateScaleBar();
+    this.scheduleOutlineRefresh();
+    this.scheduleViewportCells();
+    this.scheduleHeatmap();
+  }
+
+  /** Top-left and bottom-right corners of the visible map in (unzoomed) map units. */
+  private visibleCorners(): [[number, number], [number, number]] {
+    const t = this.currentTransform;
+    const [x, y, w, h] = this.viewBox;
+    return [t.invert([x, y]) as [number, number], t.invert([x + w, y + h]) as [number, number]];
+  }
+
   public createHexagonPlot(): void {
     // Outside the zone: see the constructor doc.
     this.zone.runOutsideAngular(() => {
@@ -851,9 +967,11 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .selectAll('svg')
         .data([0])
         .join('svg')
-        .attr('viewBox', [0, 0, 1000, 1000] as [number, number, number, number])
+        .attr('viewBox', this.viewBox.join(' '))
         .attr('preserveAspectRatio', 'xMidYMid meet')
         .style('background-color', 'white')
+        .style('width', '100%')
+        .style('height', '100%')
         .style('overflow', 'hidden')
         .on('mouseleave', () => this.clearUnselectedHoverBorders());
 
@@ -912,8 +1030,8 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .zoom<SVGSVGElement, unknown>()
         .scaleExtent(HexagonViewComponent.ZOOM_SCALE_EXTENT)
         .extent([
-          [0, 0],
-          [width, height],
+          [this.viewBox[0], this.viewBox[1]],
+          [this.viewBox[0] + this.viewBox[2], this.viewBox[1] + this.viewBox[3]],
         ])
         .filter((event) => {
           // Standard D3 zoom filter: allow wheel and primary mouse button drags
@@ -932,6 +1050,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
         .on('end', () => { this.scheduleViewportCells(); this.scheduleHeatmap(); });
 
       (svgSel as any).call(zoomBehavior);
+      this.zoomBehavior = zoomBehavior;
       // createHexagonPlot() reuses the existing <svg> via .join() rather than always creating a
       // fresh one (see clearSvg()'s doc comment, which this method's own comment promises but
       // doesn't itself guarantee) -- without this, any prior zoom/pan (D3's internal state lives
@@ -940,7 +1059,8 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       (svgSel as any).call(zoomBehavior.transform, d3.zoomIdentity);
       this.currentTransform = d3.zoomIdentity;
       this.updateScaleBar();
-  
+      this.observeFrame();
+      this.updateViewBox();
     });
   }
 
@@ -1007,7 +1127,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       this.scaleBarObserved = svgNode;
     }
     const rect = svgNode.getBoundingClientRect();
-    const pxPerUnit = Math.min(rect.width, rect.height) / 1000;   // viewBox 1000 x 1000, preserveAspectRatio meet
+    const pxPerUnit = Math.min(rect.width / this.viewBox[2], rect.height / this.viewBox[3]);   // preserveAspectRatio meet
     (box.querySelector('.scale-bar-label') as HTMLElement).textContent = this.scaleBarState.label;
     (box.querySelector('.scale-bar-line') as HTMLElement).style.width = `${Math.max(2, this.scaleBarState.len * pxPerUnit)}px`;
   }
@@ -1037,8 +1157,7 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; }
       this.shuffled = arr; this.shuffledFor = ctx.fullFeatures;
     }
-    const t = this.currentTransform;
-    const a = t.invert([0, 0]); const b = t.invert([1000, 1000]);
+    const [a, b] = this.visibleCorners();
     const pa = projection.invert!(a); const pb = projection.invert!(b);
     if (!pa || !pb) return;
     const mx = Math.abs(pb[0] - pa[0]) * 0.1; const my = Math.abs(pb[1] - pa[1]) * 0.1;
@@ -1140,9 +1259,9 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
       ? { kind: 'color', color: this.bivariateFill }
       : colorer;
     // Bins in view (+ one bin margin), in data coordinates.
-    const t = this.currentTransform;
-    const a = proj.invert!(t.invert([0, 0]) as [number, number]);
-    const b = proj.invert!(t.invert([1000, 1000]) as [number, number]);
+    const [va, vb] = this.visibleCorners();
+    const a = proj.invert!(va);
+    const b = proj.invert!(vb);
     const view = a && b ? {
       minX: Math.min(a[0], b[0]) - 2 * r, maxX: Math.max(a[0], b[0]) + 2 * r,
       minY: Math.min(a[1], b[1]) - 2 * r, maxY: Math.max(a[1], b[1]) + 2 * r,
@@ -1197,6 +1316,20 @@ export class HexagonViewComponent implements OnChanges, OnDestroy {
 
     if (!this.isCompare) HexagonViewComponent.mainInstance = this;
     this.currentProjection = projection;
+    // The tissue's box in map units (plus the padding), which the viewBox fits to the frame's shape. With a shared scale
+    // the whole square, so both maps show the same units per pixel (both frames have the same size).
+    if (ctx.sharedScaleFeatures?.length || !ownFeatures?.length) {
+      this.contentBox = [0, 0, width, height];
+    } else {
+      const bb = HexagonViewComponent.planarBounds(ownFeatures);
+      const p0 = projection(bb[0]) as [number, number] | null;
+      const p1 = projection(bb[1]) as [number, number] | null;
+      this.contentBox = p0 && p1 && [...p0, ...p1].every(Number.isFinite)
+        ? [Math.min(p0[0], p1[0]) - padding, Math.min(p0[1], p1[1]) - padding,
+           Math.max(p0[0], p1[0]) + padding, Math.max(p0[1], p1[1]) + padding]
+        : [0, 0, width, height];
+    }
+    this.updateViewBox();
     this.updateScaleBar();
     // Spot geometry is rebuilt from centers + the measured spacing of the FULL dataset (the
     // Xenium base layer is downsampled, its spacing would be meaningless).

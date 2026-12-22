@@ -1,0 +1,53 @@
+.consent-banner {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  /* above Material dialogs (this app sets the cdk overlay container to 3000) */
+  z-index: 3100;
+  max-width: 380px;
+  padding: 12px 14px;
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #333;
+
+  p {
+    margin: 0 0 10px;
+  }
+}
+
+.consent-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1a5fb4;
+  text-decoration: underline;
+  font: inherit;
+  cursor: pointer;
+}
+
+.consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Both choices look the same: declining is as easy as accepting */
+.consent-btn {
+  min-width: 84px;
+  padding: 5px 12px;
+  border: 1px solid #1a5fb4;
+  border-radius: 4px;
+  background: #fff;
+  color: #1a5fb4;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+
+  &:hover {
+    background: #eef4fb;
+  }
+}

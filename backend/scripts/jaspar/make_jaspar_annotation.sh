@@ -3,10 +3,10 @@
 # swarm_nextflow/bin/add_motifs.R, run inside the pipeline's multiome container so the JASPAR2024 package version matches the motifs used).
 # Columns: motif_id, tf_name, jaspar_class, jaspar_family, tax_group, data_type. Run: bash make_jaspar_annotation.sh (light, login node OK)
 set -euo pipefail
-IMG=/nfs/scratch/apptainer_cache/ghcr.io-annikafomm-swarm_nextflow-multiome-main.img
-OUT=/nfs/proj/l.strasser/SWARM/swarm/backend/resources/jaspar2024_core_hsapiens_annotation.tsv
+IMG=/path/to/apptainer_cache/ghcr.io-annikafomm-swarm_nextflow-multiome-main.img
+OUT=/path/to/SWARM/backend/resources/jaspar2024_core_hsapiens_annotation.tsv
 unset LOADEDMODULES _LMFILES_
-/nfs/data/cluster/software/apptainer/1.3.3/bin/apptainer exec --no-home -B /nfs "$IMG" Rscript -e '
+apptainer exec --no-home -B /path/to "$IMG" Rscript -e '
 suppressMessages({library(JASPAR2024); library(TFBSTools); library(RSQLite)})
 sq24 <- RSQLite::dbConnect(RSQLite::SQLite(), db(JASPAR2024()))
 pfm <- TFBSTools::getMatrixSet(sq24, list(species = "Homo sapiens", collection = "CORE", all_versions = FALSE, matrixtype = "PFM"))

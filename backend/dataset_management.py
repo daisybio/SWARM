@@ -7,6 +7,13 @@ from typing import Optional, Dict, List, Union, Any
 from dataset_structure import Dataset, DatasetFactory, VisiumDataset, XeniumDataset, MultiomeDataset
 
 
+def is_imaging_type(dataset_type: Optional[str]) -> bool:
+    """True for single-cell imaging datasets (Xenium, MERFISH). Both use the Xenium-type files and loader;
+    the config's "dataset" key only decides the label shown in the web app."""
+    t = (dataset_type or "").lower()
+    return "xenium" in t or "merfish" in t
+
+
 def normalize_organism(value: Any) -> Optional[str]:
     """'human' / 'mouse' for the common spellings (case-insensitive), else None (unspecified)."""
     v = str(value or "").strip().lower().replace("_", " ")
@@ -420,7 +427,7 @@ class DatasetRegistry:
                     if not st_scores_path and not tg_scores_path:
                         missing_files.append("adata_st_scores.h5ad or adata_tg_scores.h5ad")
                         is_complete = False
-                elif "xenium" in dataset_type_lower:
+                elif is_imaging_type(dataset_type_lower):
                     # Check xenium-specific paths
                     xenium_grid_path = output_files.get("xenium_grid_adata_path")
                     xenium_grid_exists = Path(xenium_grid_path).exists() if xenium_grid_path else False
@@ -467,7 +474,7 @@ class DatasetRegistry:
             Path to the primary adata file to validate
         """
         # Handle Xenium datasets - they use different adata files based on tangram
-        if "xenium" in dataset_type.lower():
+        if is_imaging_type(dataset_type):
             use_tangram = config.get("tangram", {}).get("use", False) if config.get("tangram") else False
 
             if use_tangram:
@@ -655,7 +662,7 @@ class DatasetRegistry:
         # Route based on dataset type
         dataset_type_lower = dataset_type.lower()
 
-        if "xenium" in dataset_type_lower:
+        if is_imaging_type(dataset_type_lower):
             dataset = XeniumDataset(
                 **common,
                 tangram_adata_path=adata_tg_scores_path if use_tangram else None,
@@ -705,6 +712,10 @@ class DatasetRegistry:
                     key: output_files.get(key)
                     for key in ("genie_subnets_path", "sponge_subnets_path", "genie_genesets_path", "sponge_genesets_path")
                 },
+                # Section and stage ("dissociated" = measured, "mapped" = Tangram): cross-dataset
+                # correlation pairs spots only within one section (spatial_correlation.check_same_section)
+                "sample": config.get("sample"),
+                "st_stage": config.get("st_stage"),
             }
         return dataset
 

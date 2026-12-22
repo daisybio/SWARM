@@ -131,7 +131,7 @@ export function describeApiError(err: any, fallback: string): string {
  * failed request -- the UI shows these as information rather than as an error. */
 const EXPLANATORY_CODES = new Set([
   'feature_constant', 'constant_feature', 'feature_all_missing', 'feature_not_numeric',
-  'too_few_observations', 'no_shared_cells', 'feature_explained_by_composition',
+  'too_few_observations', 'no_shared_cells', 'different_sections', 'feature_explained_by_composition',
 ]);
 
 export function isExplanatoryApiError(err: any): boolean {

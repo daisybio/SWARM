@@ -200,6 +200,13 @@ class GrnEvaluationUtils:
             if path.exists():
                 return path
 
+        # GBM datasets: the 2026-11-25 rename (pipeline_usecase_preprocessing/gbm/61_*) changed
+        # annotation_coarse to tangram_ct in the config and geojson, but not in the run folder names.
+        if evaluation_name.startswith("tangram_ct__"):
+            return GrnEvaluationUtils.get_grn_evaluation_path(
+                job_dir, "annotation_coarse__" + evaluation_name[len("tangram_ct__"):], source
+            )
+
         return None
 
     @staticmethod

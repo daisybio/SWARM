@@ -102,7 +102,7 @@
     <p *ngIf="featureSearchError" role="alert" class="hint">{{ featureSearchError }}</p>
 
     <div *ngIf="featureSuggestions.length" class="suggestions">
-      <button mat-stroked-button type="button" *ngFor="let hit of featureSuggestions" (click)="addFeature(hit)"
+      <button mat-stroked-button type="button" class="chip-button" *ngFor="let hit of featureSuggestions" (click)="addFeature(hit)"
         [disabled]="isLoadingMatrix || addedFeatures.length >= maxAddedFeatures" [matTooltip]="hit.label">
         <mat-icon>add</mat-icon>
         {{ hit.name }}
@@ -112,7 +112,7 @@
     <div *ngIf="addedFeatures.length" class="added">
       <p class="hint">Added ({{ addedFeatures.length }} / {{ maxAddedFeatures }}):</p>
       <div class="suggestions">
-        <button mat-stroked-button type="button" *ngFor="let hit of addedFeatures" (click)="removeFeature(hit)"
+        <button mat-stroked-button type="button" class="chip-button" *ngFor="let hit of addedFeatures" (click)="removeFeature(hit)"
           [disabled]="isLoadingMatrix" [matTooltip]="hit.label + ' - click to remove'">
           {{ hit.name }}
           <mat-icon>close</mat-icon>
@@ -224,14 +224,14 @@
 
             <!-- Action Buttons -->
             <div class="action-buttons">
-              <button type="button" (click)="onSyncCompare()" class="action-btn-primary">
+              <button type="button" (click)="onSyncCompare()" class="swarm-button action-btn">
                 <mat-icon>compare_arrows</mat-icon>
                 <span>Compare on Spatial Map</span>
               </button>
 
               <!-- Recolors the MAIN map with the bivariate blend (also in compare mode, where the compare map stays untouched). -->
               <button type="button" (click)="toggleBivariateMap()"
-                class="action-btn-secondary" [class.active]="isBivariateActive">
+                class="swarm-button action-btn" [class.active]="isBivariateActive">
                 <mat-icon>{{ isBivariateActive ? 'palette' : 'palette_outlined' }}</mat-icon>
                 <span>{{ isBivariateActive ? 'Show original on main map' : 'Show on main map' }}</span>
               </button>

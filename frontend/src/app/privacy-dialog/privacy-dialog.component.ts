@@ -35,50 +35,22 @@ export class PrivacyDialogComponent implements OnInit {
     this.currentLang = lang;
   }
 
+  /** "Opted out" = no consent given (declined or not answered yet); see swarmAnalytics in index.html */
   checkMatomoOptOutStatus(): void {
-    if (typeof window !== 'undefined' && (window as any)._paq) {
-      (window as any)._paq.push([
-        function (this: any) {
-          const optedOut = typeof this.isUserOptedOut === 'function' ? this.isUserOptedOut() : false;
-          setTimeout(() => {
-            (window as any).__swarm_matomo_opted_out = optedOut;
-          }, 0);
-        },
-      ]);
-
-      setTimeout(() => {
-        if ((window as any).__swarm_matomo_opted_out !== undefined) {
-          this.isOptedOut = (window as any).__swarm_matomo_opted_out;
-        } else {
-          this.isOptedOut = localStorage.getItem('swarm_matomo_optout') === 'true';
-        }
-        this.optOutStatusKnown = true;
-      }, 150);
-    } else {
-      this.isOptedOut = localStorage.getItem('swarm_matomo_optout') === 'true';
-      this.optOutStatusKnown = true;
-    }
+    const analytics = (window as any).swarmAnalytics;
+    this.isOptedOut = analytics ? analytics.get() !== 'granted' : true;
+    this.optOutStatusKnown = true;
   }
 
   onToggleOptOut(): void {
-    if (typeof window !== 'undefined' && (window as any)._paq) {
-      if (this.isOptedOut) {
-        // User wants to opt out
-        (window as any)._paq.push(['optUserOut']);
-        localStorage.setItem('swarm_matomo_optout', 'true');
-        (window as any).__swarm_matomo_opted_out = true;
-      } else {
-        // User wants to opt back in
-        (window as any)._paq.push(['forgetUserOptOut']);
-        localStorage.removeItem('swarm_matomo_optout');
-        (window as any).__swarm_matomo_opted_out = false;
-      }
+    const analytics = (window as any).swarmAnalytics;
+    if (!analytics) {
+      return;
+    }
+    if (this.isOptedOut) {
+      analytics.deny();
     } else {
-      if (this.isOptedOut) {
-        localStorage.setItem('swarm_matomo_optout', 'true');
-      } else {
-        localStorage.removeItem('swarm_matomo_optout');
-      }
+      analytics.grant();
     }
   }
 

@@ -109,27 +109,27 @@
             <strong>180 days</strong>.</li>
         </ul>
 
-        <!-- Interactive Opt-Out -->
+        <!-- Interactive consent -->
         <div class="optout-card">
           <div class="optout-header">
             <mat-icon>security</mat-icon>
             <div>
-              <strong>Matomo Analytics Opt-Out</strong>
-              <p>You can object to statistical reach measurement at any time.</p>
+              <strong>Matomo Analytics Consent</strong>
+              <p>Statistics are only collected after you agree. You can withdraw your consent at any time.</p>
             </div>
           </div>
           <div class="optout-control">
             <mat-slide-toggle [(ngModel)]="isOptedOut" (change)="onToggleOptOut()" color="primary">
-              {{ isOptedOut ? 'You are currently OPTED OUT of tracking' : 'Analytics tracking is currently ACTIVE' }}
+              {{ isOptedOut ? 'Usage statistics are OFF' : 'Usage statistics are ON (you agreed)' }}
             </mat-slide-toggle>
           </div>
           <p class="optout-note">
             <small *ngIf="!isOptedOut">
-              Your visit is currently recorded anonymously for reach measurement. Check the toggle above if you wish to
-              disable tracking.
+              You agreed to anonymous usage statistics. Switch the toggle off to withdraw your consent.
             </small>
             <small *ngIf="isOptedOut">
-              An opt-out flag is set in your browser. Your visits will not be tracked by Matomo.
+              Matomo is not loaded and your visits are not recorded. Switch the toggle on to allow anonymous usage
+              statistics.
             </small>
           </p>
         </div>
@@ -160,9 +160,9 @@
               <td>Session (expires when browser is closed or session is reset)</td>
             </tr>
             <tr>
-              <td><code>swarm_matomo_optout</code></td>
+              <td><code>swarm_analytics_consent</code></td>
               <td><code>localStorage</code></td>
-              <td>Stores your preference if you choose to opt out of Matomo analytics.</td>
+              <td>Stores whether you accepted or declined anonymous usage statistics (Matomo).</td>
               <td>Persistent until cleared by user</td>
             </tr>
           </tbody>
@@ -196,13 +196,15 @@
         <ul>
           <li>Ensuring technical operation, stability, and security of the scientific web platform.</li>
           <li>Providing user-requested computational analyses and interactive visualizations.</li>
-          <li>Cookieless statistical reach measurement to evaluate tool adoption for scientific research.</li>
+          <li>Cookieless statistical reach measurement to evaluate tool adoption for scientific research (only with your consent).</li>
         </ul>
         <p>
           <strong>Legal Basis:</strong> Processing is carried out pursuant to <strong>Art. 6(1)(e) GDPR in conjunction
             with Art. 4 BayDSG and BayHIG</strong> (performance of a task carried out in the public interest: scientific
           research, higher education, and the provision of public research infrastructure). Strictly necessary cookies
-          are processed under <strong>§ 25(2) No. 2 TDDDG</strong>.
+          are processed under <strong>§ 25(2) No. 2 TDDDG</strong>. Web analytics with Matomo is based solely on your
+          consent (<strong>§ 25(1) TDDDG, Art. 6(1)(a) GDPR</strong>), which you can withdraw at any time with effect for
+          the future (section 3).
         </p>
       </section>
 
@@ -318,28 +320,28 @@
             automatisch gelöscht.</li>
         </ul>
 
-        <!-- Interaktiver Opt-Out -->
+        <!-- Interaktive Einwilligung -->
         <div class="optout-card">
           <div class="optout-header">
             <mat-icon>security</mat-icon>
             <div>
-              <strong>Matomo-Analyse Widerspruch (Opt-Out)</strong>
-              <p>Sie können der statistischen Erfassung jederzeit widersprechen.</p>
+              <strong>Einwilligung in die Matomo-Analyse</strong>
+              <p>Statistiken werden nur nach Ihrer Zustimmung erhoben. Sie können Ihre Einwilligung jederzeit widerrufen.</p>
             </div>
           </div>
           <div class="optout-control">
             <mat-slide-toggle [(ngModel)]="isOptedOut" (change)="onToggleOptOut()" color="primary">
-              {{ isOptedOut ? 'Sie haben der statistischen Erfassung WIDERSPROCHEN' : 'Die statistische
-              Reichweitenmessung ist derzeit AKTIV' }}
+              {{ isOptedOut ? 'Nutzungsstatistik ist AUS' : 'Nutzungsstatistik ist AN (Sie haben zugestimmt)' }}
             </mat-slide-toggle>
           </div>
           <p class="optout-note">
             <small *ngIf="!isOptedOut">
-              Ihr Besuch wird derzeit anonymisiert erfasst. Schalten Sie den Schalter um, um die Erfassung zu
-              deaktivieren.
+              Sie haben der anonymen Nutzungsstatistik zugestimmt. Schalten Sie den Schalter aus, um die Einwilligung zu
+              widerrufen.
             </small>
             <small *ngIf="isOptedOut">
-              In Ihrem Browser ist ein Opt-Out-Vermerk hinterlegt. Ihre Besuche werden von Matomo nicht erfasst.
+              Matomo wird nicht geladen und Ihre Besuche werden nicht erfasst. Schalten Sie den Schalter ein, um der
+              anonymen Nutzungsstatistik zuzustimmen.
             </small>
           </p>
         </div>
@@ -369,9 +371,9 @@
               <td>Session (wird beim Schließen des Browsers oder beim Zurücksetzen gelöscht)</td>
             </tr>
             <tr>
-              <td><code>swarm_matomo_optout</code></td>
+              <td><code>swarm_analytics_consent</code></td>
               <td><code>localStorage</code></td>
-              <td>Speichert Ihren Widerspruch gegen die Matomo-Reichweitenmessung.</td>
+              <td>Speichert, ob Sie der anonymen Nutzungsstatistik (Matomo) zugestimmt oder sie abgelehnt haben.</td>
               <td>Dauerhaft bis zum Löschen durch den Nutzer</td>
             </tr>
           </tbody>
@@ -407,7 +409,9 @@
           <strong>Rechtsgrundlagen:</strong> Die Verarbeitung erfolgt auf Grundlage von <strong>Art. 6 Abs. 1 lit. e
             DSGVO i. V. m. Art. 4 BayDSG und BayHIG</strong> (Wahrnehmung von Aufgaben im öffentlichen Interesse:
           wissenschaftliche Forschung, Lehre und Bereitstellung von Forschungsinfrastruktur). Technisch notwendige
-          Cookies stützen sich auf <strong>§ 25 Abs. 2 Nr. 2 TDDDG</strong>.
+          Cookies stützen sich auf <strong>§ 25 Abs. 2 Nr. 2 TDDDG</strong>. Die Webanalyse mit Matomo erfolgt
+          ausschließlich auf Grundlage Ihrer Einwilligung (<strong>§ 25 Abs. 1 TDDDG, Art. 6 Abs. 1 lit. a DSGVO</strong>), die
+          Sie jederzeit mit Wirkung für die Zukunft widerrufen können (Abschnitt 3).
         </p>
       </section>
 

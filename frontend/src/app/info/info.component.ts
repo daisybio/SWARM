@@ -1,4 +1,4 @@
-import { Component, OnDestroy } from '@angular/core';
+import { Component, ElementRef, OnDestroy } from '@angular/core';
 import { Location } from '@angular/common';
 import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -36,7 +36,8 @@ export class InfoComponent implements OnDestroy {
     private http: HttpClient,
     private sessionService: SessionService,
     private geoDataService: GeoDataService,
-    private dialog: MatDialog
+    private dialog: MatDialog,
+    private host: ElementRef<HTMLElement>
   ) {
     // Subscribe to dataset selection changes
     this.datasetService.selectedDataset$
@@ -50,6 +51,13 @@ export class InfoComponent implements OnDestroy {
       .subscribe(data => {
         this.geoMeta = data?.meta ?? null;
       });
+  }
+
+  /** Open or close every folded section of the page (the <details class="fold|subfold"> blocks). */
+  setAllFolds(open: boolean): void {
+    this.host.nativeElement
+      .querySelectorAll<HTMLDetailsElement>('details.fold, details.subfold')
+      .forEach(d => (d.open = open));
   }
 
   goBack() {

@@ -4,7 +4,9 @@
 
     <div class="nav-buttons">
       <button type="button" id="load-datasets-btn" class="header-btn" (click)="openDatasetsDialog()">Load datasets</button>
+      <!-- Upload results is postponed; restore this button to bring it back
       <button type="button" id="upload-data-btn" class="header-btn" (click)="openForm()">Upload results</button>
+      -->
       <app-download-menu></app-download-menu>
       <span class="spacer"></span>
       <button type="button" class="info-btn" routerLink="/info">
@@ -54,3 +56,6 @@
   <!-- Backdrop overlay for sidenav -->
   <div class="sidenav-backdrop" *ngIf="formsOpen" (click)="closeSidenavForms()"></div>
 </div>
+
+<!-- Outside .app-shell so it stays above dialogs and their backdrop -->
+<app-consent-banner (openPrivacy)="openPrivacyPolicy()"></app-consent-banner>

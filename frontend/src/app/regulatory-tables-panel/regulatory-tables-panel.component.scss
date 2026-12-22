@@ -35,3 +35,16 @@ h4 {
   color: #1a1a1a;
   margin: 12px 0 10px 0;
 }
+
+/* Row below the selection box: method switch (projected) on the left, network badge on the right */
+.panel-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
+.panel-toolbar-badge {
+  margin-left: auto;
+}

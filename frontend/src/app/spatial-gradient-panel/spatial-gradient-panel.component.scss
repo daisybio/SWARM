@@ -1,0 +1,40 @@
+h4 {
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #1a1a1a;
+  margin: 12px 0 10px 0;
+}
+.no-data {
+  padding: 16px;
+  text-align: center;
+  background: #fff9e6;
+  border: 1px dashed #ffe082;
+  border-radius: 6px;
+  color: #f57f17;
+  font-weight: 500;
+  margin: 12px 0;
+}
+.hint { display: flex; align-items: center; gap: 8px; color: #555; margin: 8px 0; }
+.controls { display: flex; flex-direction: column; gap: 4px; }
+.mode-toggle, .view-toggle { display: flex; justify-content: center; margin: 0 0 10px; }
+.view-toggle { margin-top: 10px; }
+.row { display: flex; gap: 4px 12px; flex-wrap: wrap; align-items: center; }
+.narrow { width: 160px; }
+.checks { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.summary { margin: 10px 0 6px; font-size: 0.9rem; }
+.note { color: #555; font-size: 0.8rem; margin-top: 4px; }
+.caveats { border-left: 3px solid #ffb74d; padding: 2px 0 2px 10px; font-size: 0.8rem; color: #444; }
+.caveats p { margin: 4px 0; }
+.caveats .warn { display: flex; gap: 6px; align-items: flex-start; }
+.caveats mat-icon { font-size: 16px; width: 16px; height: 16px; flex: none; color: #b45309; margin-top: 1px; }
+.more { display: flex; gap: 12px; align-items: center; font-size: 0.78rem; color: #666666; margin: 6px 0 2px; }
+.link { border: none; background: none; padding: 0; color: #2563eb; cursor: pointer; font: inherit; }
+.link:disabled { color: #999999; cursor: default; }
+/* The "Score or 0/1 column" suggestions live in an overlay outside this component, grouped by layer. Row
+   size, font and width come from the global dropdown styles (styles.scss); long column names wrap. */
+::ng-deep .mat-mdc-autocomplete-panel.gradient-score-panel {
+  max-height: 240px;
+  .mat-mdc-optgroup-label { color: #666666; }
+  .mat-mdc-option .mdc-list-item__primary-text { overflow-wrap: anywhere; }
+}

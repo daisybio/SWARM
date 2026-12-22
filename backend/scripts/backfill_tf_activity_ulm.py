@@ -9,10 +9,19 @@ info.component.ts's own dataset-capability listing, which already documents
 `obsm["tf_activity_score_ulm"]` as "optional") expects a *single*, unsuffixed
 `adata.obsm["tf_activity_score_ulm"]` / `adata.obsm["tf_activity_padj_ulm"]` pair -- unlike the
 AUCell/VIPER/GSVA/ssGSEA regulatory scores, which come in `_genie3`/`_sponge` network-suffixed
-variants, ULM is treated as its own single TF-activity-scoring method. No script anywhere in
-this repo computes it (confirmed: no reference to "ulm" or "decoupler" outside this file), so
-any dataset that never had it hits a 404 the moment its TF Activity tab is opened -- confirmed
-for the builtin Heart (Multiome) dataset via `GET /obsm/tf_activity_score_ulm/<gene>`.
+variants, ULM is treated as its own single TF-activity-scoring method.
+
+An earlier version of this docstring claimed no script in the repo computes ULM. That was wrong:
+`liana_folder/liana_bivariate.py` (and the pipeline's `bin/liana_bivariate.py`) call
+`dc.mt.ulm` inside `cell_comp_tf_activity_similarity`. The real problem was the *name* -- the
+pipeline merged those tables as `cell_comp_tf_activity_score_ulm`, which the tool never looks
+for, so its TF Activity tab 404'd even though the scores were there. Fixed on both sides
+(2026-12-18): `bin/merge_outputs.py` now writes the unprefixed names, and `main.py` reads the
+old ones through `_SWARM_OBSM_LEGACY_ALIASES`.
+
+So this script is only for a dataset that genuinely never had ULM computed -- one that never
+went through the LIANA bivariate step, which is also the only way to get TF activity without
+a cell-composition table, since `cell_comp_tf_activity_similarity` needs one and ULM does not.
 
 Method
 ------

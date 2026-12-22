@@ -30,18 +30,21 @@ dependencies:
   - numpy
   - pandas
   #- anndata>=0.12.0
+  # Note: scipy=1.10.* is retained for legacy R/stlearn solver compatibility in this monolithic image;
+  # for the pinned Python 3.12 serving stack matching local swarm-dev, see backend/environment.yml.
   - scipy=1.10.*
   - squidpy
   - pytorch-cuda
   - dask
   - pip
   - git
-  - python-multipart
-  - uvicorn
-  - fastapi
+  - python-multipart=0.0.34
+  - uvicorn=0.55.0
+  - fastapi=0.165.2
+  - pydantic=2.14.4
   - decoupler-py
   - mudata
-  - simplejson
+  - simplejson=4.3.0
    # merit
   - r-dplyr
   - r-seurat=5.3.0
@@ -78,7 +81,7 @@ dependencies:
   - pip:
       - liana
       - stlearn
-      - fastapi-sessions
-      - python-dotenv
+      - fastapi-sessions==0.3.2
+      - python-dotenv==1.2.4
       - gdown
       - nichepca

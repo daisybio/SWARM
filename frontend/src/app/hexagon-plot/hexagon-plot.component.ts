@@ -30,6 +30,7 @@ import { DifferentialMotifActivityPanelComponent } from '../differential-motif-a
 import { FootprintPanelComponent } from '../footprint-panel/footprint-panel.component';
 import { DgeaPanelComponent } from '../dgea-panel/dgea-panel.component';
 import { ContrastFeatureRef, GroupContrastPanelComponent } from '../group-contrast-panel/group-contrast-panel.component';
+import { SpatialGradientPanelComponent } from '../spatial-gradient-panel/spatial-gradient-panel.component';
 import { RegulatoryScoresPanelComponent } from '../regulatory-scores-panel/regulatory-scores-panel.component';
 import { GrnEvaluationPanelComponent } from '../grn-evaluation-panel/grn-evaluation-panel.component';
 // Deactivated for now (tab shows 'This feature will come.'): import { GrnEvaluationOnDemandPanelComponent } from '../grn-evaluation-on-demand-panel/grn-evaluation-on-demand-panel.component';
@@ -63,6 +64,9 @@ import { MatTabChangeEvent, MatTabGroup, MatTab } from '@angular/material/tabs';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 import { MatInputModule } from '@angular/material/input';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { NetworkBadgeComponent, RegulatoryNetworkFamily, RegulatoryNetworkInfo, regulatoryNetworkInfo } from '../network-badge/network-badge.component';
+import { EdgeEvidencePanelComponent } from '../edge-evidence-panel/edge-evidence-panel.component';
+import { groupingLabel } from '../grouping-labels';
 
 const EMPTY_DGEA_LEVELS: string[] = [];
 const EMPTY_DGEA_COMPARISONS: { [key: string]: any } = {};
@@ -83,25 +87,20 @@ export { LEIDEN_CLUSTER_PALETTE };
  * category's own inner mat-tab-group (see innerTabGroupsMain/innerTabGroupsCompare). */
 const TAB_CATEGORIES: { category: string; tabs: string[] }[] = [
   { category: 'Cell & Cluster', tabs: ['Cell Information', 'Cluster Information', 'Further Attributes'] },
-  { category: 'Gene & Pathway Activity', tabs: ['Gene Expression', 'Pathway Activity', 'DGEA', 'Group Contrast'] },
-  { category: 'RNA Regulatory Scores', tabs: ['Regulatory Scores', 'TF Activity'] },
+  { category: 'Gene & Pathway Activity', tabs: ['Gene Expression', 'Pathway Activity', 'DGEA', 'Group Contrast', 'Spatial Gradient'] },
+  { category: 'Regulatory Activity (RNA)', tabs: ['TF Activity', 'Edge Evidence', 'ceRNA Module Activity'] },
   {
     category: 'ATAC / Multiome',
-    tabs: [
-      "ChromVar spatial correlation : Moran's I / Geary's C",
-      'Differential Motif Activity',
-      'Footprints',
-      'GRN Evaluation',
-      'GRN Evaluation - On Demand',
-    ],
+    // 'GRN Evaluation - On Demand' is hidden for now (see the template).
+    tabs: ['Motif Activity', 'Footprints', 'GRN Evaluation'],
   },
-  { category: 'LIANA+', tabs: ['Ligand-Receptor Relationships', 'Cell Composition TF Activity'] },
+  { category: 'Cell–Cell Communication', tabs: ['Ligand–Receptor Pairs', 'Ligand–Receptor Programs'] },
   { category: 'Spatial Correlation', tabs: ['Spatial Correlation'] },
 ];
 
 @Component({
   selector: 'app-hexagon-plot',
-  imports: [CommonModule, FormsModule, FilterableTableComponent, HexagonViewComponent, CellInfoPanelComponent, ClusterInfoPanelComponent, CoOccurrencePanelComponent, RegulatoryTablesPanelComponent, ChromvarCorrelationPanelComponent, DifferentialMotifActivityPanelComponent, FootprintPanelComponent, DgeaPanelComponent, GroupContrastPanelComponent, RegulatoryScoresPanelComponent, GrnEvaluationPanelComponent, FurtherAttributesPanelComponent, SpatialCorrelationPanelComponent, LiveCorrelationDrawerComponent, MatButtonModule, MatButtonToggleModule, MatIconModule, MatTooltipModule, MatDialogModule, MatProgressSpinnerModule, MatFormField, MatLabel, MatOption, MatSelect, TranslatePipe, MatExpansionModule, MatTableModule, MatDividerModule, MatTabsModule, MatInputModule, MatCheckboxModule],
+  imports: [CommonModule, FormsModule, FilterableTableComponent, HexagonViewComponent, CellInfoPanelComponent, ClusterInfoPanelComponent, CoOccurrencePanelComponent, RegulatoryTablesPanelComponent, ChromvarCorrelationPanelComponent, DifferentialMotifActivityPanelComponent, FootprintPanelComponent, DgeaPanelComponent, GroupContrastPanelComponent, SpatialGradientPanelComponent, RegulatoryScoresPanelComponent, GrnEvaluationPanelComponent, FurtherAttributesPanelComponent, SpatialCorrelationPanelComponent, LiveCorrelationDrawerComponent, EdgeEvidencePanelComponent, MatButtonModule, MatButtonToggleModule, MatIconModule, MatTooltipModule, MatDialogModule, MatProgressSpinnerModule, MatFormField, MatLabel, MatOption, MatSelect, TranslatePipe, MatExpansionModule, MatTableModule, MatDividerModule, MatTabsModule, MatInputModule, MatCheckboxModule],
   standalone: true,
   templateUrl: './hexagon-plot.component.html',
   styleUrls: ['./hexagon-plot.component.scss'],
@@ -112,6 +111,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   @ViewChild('dmaPanelCompare') dmaPanelCompare?: DifferentialMotifActivityPanelComponent;
   @ViewChild('contrastPanelMain') contrastPanelMain?: GroupContrastPanelComponent;
   @ViewChild('contrastPanelCompare') contrastPanelCompare?: GroupContrastPanelComponent;
+  @ViewChild('gradientPanelMain') gradientPanelMain?: SpatialGradientPanelComponent;
+  @ViewChild('gradientPanelCompare') gradientPanelCompare?: SpatialGradientPanelComponent;
   @ViewChild('compareTabGroup', { static: false }) tabGroupCompare?: MatTabGroup;
   /** One inner mat-tab-group per outer category tab (see TAB_CATEGORIES) -- '#innerTabGroupMain'
    * is reused on all 6 of the main side's category tabs, so this QueryList's order matches
@@ -180,6 +181,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       : globalCategoryColors(domain, basePalette);
     return { domain, colors: domain.map((c, i) => own?.[c] ?? generated[i]) };
   }
+
+  /** The Group Contrast panels colour their groups like the map (distribution plot). */
+  readonly contrastColorsMain = (col: string): Record<string, string> => this.categoryColorMap(col, false);
+  readonly contrastColorsCompare = (col: string): Record<string, string> => this.categoryColorMap(col, true);
 
   /** Category -> colour of a categorical property, exactly as the map colours it: what the "Outline by" selector draws its lines in. */
   public categoryColorMap(prop: string, compare: boolean): Record<string, string> {
@@ -581,7 +586,6 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   public ligandReceptorScores: {
     [col: string]: { [index: string]: string | number };
   } | null = null;
-  public showGlobalLigandReceptorScores: boolean = true;
   public compareShowGlobalLigandReceptorScores: boolean = true;
   public showMoranI: boolean = true;
   public compareShowMoranI: boolean = true;
@@ -980,8 +984,14 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (prop === 'cell_type') {
       return 'Cell Information';
     }
-    if (prop === 'regulatory_scores' || prop.includes('regulatory_score') || prop.endsWith('_genie3') || prop.endsWith('_sponge')) {
-      return 'Regulatory Scores';
+    if (prop.endsWith('_sponge')) {
+      return 'ceRNA Module Activity';
+    }
+    if (prop.endsWith('_genie3')) {
+      return 'TF Activity';
+    }
+    if (prop === 'regulatory_scores' || prop.includes('regulatory_score')) {
+      return this.selectedRegulatoryNetwork(compare) === 'sponge' ? 'ceRNA Module Activity' : 'TF Activity';
     }
     if (prop === 'co_occurrence' || this.leidenCentralityProps.includes(prop)) {
       return 'Cluster Information';
@@ -989,11 +999,16 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (prop === 'gene_expression') {
       return 'Gene Expression';
     }
-    if (prop.includes('ligand_receptor') || prop.startsWith('liana')) {
-      return 'Ligand-Receptor Relationships';
-    }
     if (prop.includes('cell_comp_tf_activity')) {
-      return 'Cell Composition TF Activity';
+      // A section of the TF Activity tab since 2026-12-20
+      return 'TF Activity';
+    }
+    if (prop.includes('ligand_receptor') || prop.startsWith('liana')) {
+      // Pairs and Programs (NMF factors) colour the same map view: stay on Programs while it is open
+      // (the map shows a program, or the Programs tab is the open one)
+      const active = compare ? this.activeTabLabelCompare : this.activeTabLabel;
+      return prop.toLowerCase().includes('nmf') || this.ligandReceptorMapShowsProgram(compare) || active === 'Ligand–Receptor Programs'
+        ? 'Ligand–Receptor Programs' : 'Ligand–Receptor Pairs';
     }
     if (prop === 'tf_activity') {
       return 'TF Activity';
@@ -1004,11 +1019,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (prop === 'dgea') {
       return 'DGEA';
     }
-    if (prop.includes('chromvar') || prop.includes('moran') || prop.includes('geary')) {
-      return "ChromVar spatial correlation : Moran's I / Geary's C";
-    }
-    if (prop.includes('diff_motif')) {
-      return 'Differential Motif Activity';
+    if (prop.includes('chromvar') || prop.includes('moran') || prop.includes('geary') || prop.includes('diff_motif')) {
+      return 'Motif Activity';
     }
     if (prop.includes('footprint')) {
       return 'Footprints';
@@ -1017,6 +1029,124 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       return 'GRN Evaluation';
     }
     return 'Further Attributes';
+  }
+
+  /** Whether the map's ligand–receptor view shows a communication program (an NMF factor) rather than a pair:
+   * both tabs of Cell–Cell Communication colour the same view, ligand_receptor_relationships. */
+  private ligandReceptorMapShowsProgram(compare: boolean = false): boolean {
+    const shown = this.shownItemForView('ligand_receptor_relationships', compare)?.replace(/^["']+|["']+$/g, '');
+    if (!shown) return false;
+    const factors = (compare ? this.metaCompare : this.meta)?.['nmf_factors'];
+    const names: string[] = Array.isArray(factors) ? factors.map(String)
+      : factors && typeof factors === 'object' ? Object.keys(factors) : [];
+    return names.includes(shown);
+  }
+
+  // ---- Regulatory Activity (RNA): TF Activity method switch, ceRNA tab, network badge ----
+
+  /** Method last chosen on the TF Activity switch, per side; null = default (enrichment if present). */
+  private tfMethodPreference: { main: 'enrichment' | 'ulm' | null; compare: 'enrichment' | 'ulm' | null } = { main: null, compare: null };
+
+  /** Network of the selected regulatory score: 'sponge' for a *_sponge score, else 'genie3'. */
+  public selectedRegulatoryNetwork(compare: boolean = false): 'genie3' | 'sponge' {
+    const score = compare ? this.selectedRegulatoryScoreCompare : this.selectedRegulatoryScore;
+    return score?.endsWith('_sponge') ? 'sponge' : 'genie3';
+  }
+
+  public hasTfEnrichment(compare: boolean = false): boolean {
+    return this.propertyAvailable('regulatory_scores', compare) && this.getRegulatoryActionColumns('genie3', compare).length > 0;
+  }
+
+  public hasCernaScores(compare: boolean = false): boolean {
+    return this.propertyAvailable('regulatory_scores', compare) && this.getRegulatoryActionColumns('sponge', compare).length > 0;
+  }
+
+  /** Whether the enrichment-score panel of `network` (TF Activity or ceRNA Module Activity tab) is rendered. */
+  public isRegulatoryNetworkShown(network: 'genie3' | 'sponge', compare: boolean = false): boolean {
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    return view === 'regulatory_scores' && this.selectedRegulatoryNetwork(compare) === network;
+  }
+
+  /** The TF Activity tab's panel is shown: the map shows an enrichment score, ULM or TF activity by cell type. */
+  public isTfActivityShown(compare: boolean = false): boolean {
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    return this.isRegulatoryNetworkShown('genie3', compare) || view === 'tf_activity' || view === 'cell_comp_tf_activity_similarity';
+  }
+
+  /** The TF Activity panel's "Current selection" when the map shows ULM or TF activity by cell type (else null). */
+  public tfSelectionOverride(compare: boolean = false): { score: string; indexLabel: string; item: string | null } | null {
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    const selected = compare ? this.selectedItemByViewCompare : this.selectedItemByView;
+    const loaded = compare ? this.loadedItemByViewCompare : this.loadedItemByView;
+    const bare = (v: string | null | undefined) => (typeof v === 'string' ? v.replace(/^["']+|["']+$/g, '') : null);
+    if (view === 'tf_activity') {
+      const item = bare(this.getShownItemMap(compare)['tf_activity']);
+      return this.memo(`tfSel:${compare}`, [view, item], () => ({ score: 'TF activity (decoupleR ULM)', indexLabel: 'TF', item }));
+    }
+    if (view === 'cell_comp_tf_activity_similarity') {
+      const item = bare(selected['cell_comp_tf_activity_global_scores'] ?? loaded['cell_comp_tf_activity_similarity']);
+      return this.memo(`tfSel:${compare}`, [view, item], () => ({ score: 'Cell type–TF activity similarity (LIANA+)', indexLabel: 'Cell type ↔ TF', item }));
+    }
+    return null;
+  }
+
+  /** meta['regulatory_networks'][family] for the network badge; null = not recorded. */
+  public regulatoryNetwork(family: RegulatoryNetworkFamily, compare: boolean = false): RegulatoryNetworkInfo | null {
+    return regulatoryNetworkInfo(compare ? this.metaCompare : this.meta, family);
+  }
+
+  /** The method the TF Activity tab shows now: follows the map's view, else the last choice. */
+  public tfMethod(compare: boolean = false): 'enrichment' | 'ulm' {
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    if (view === 'tf_activity' || view === 'cell_comp_tf_activity_similarity') return 'ulm';
+    if (view === 'regulatory_scores' && this.selectedRegulatoryNetwork(compare) === 'genie3') return 'enrichment';
+    return this.preferredTfMethod(compare);
+  }
+
+  /** Method to open the TF Activity tab with: the last choice if its data exists, else whichever exists. */
+  public preferredTfMethod(compare: boolean = false): 'enrichment' | 'ulm' {
+    const hasEnrichment = this.hasTfEnrichment(compare);
+    const hasUlm = this.propertyAvailable('tf_activity', compare);
+    const preferred = this.tfMethodPreference[compare ? 'compare' : 'main'] ?? 'enrichment';
+    if (preferred === 'ulm') return hasUlm || !hasEnrichment ? 'ulm' : 'enrichment';
+    return hasEnrichment || !hasUlm ? 'enrichment' : 'ulm';
+  }
+
+  public onTfMethodChange(method: 'enrichment' | 'ulm', compare: boolean = false): void {
+    this.tfMethodPreference[compare ? 'compare' : 'main'] = method;
+    if (method === 'ulm') {
+      this.onTabColorChange('tf_activity', compare);
+    } else {
+      this.showRegulatoryNetwork('genie3', compare);
+    }
+  }
+
+  /** Colour the map by an enrichment score of `network`: keeps the selected score if it already
+   * belongs to that network, else takes the network's first score (same method where possible). */
+  private showRegulatoryNetwork(network: 'genie3' | 'sponge', compare: boolean): void {
+    const meta = compare ? this.metaCompare : this.meta;
+    const names: string[] = Array.isArray(meta?.['grn_score_names']) ? meta['grn_score_names'] : [];
+    const current = compare ? this.selectedRegulatoryScoreCompare : this.selectedRegulatoryScore;
+    let changed = false;
+    if (!current?.endsWith(`_${network}`)) {
+      const sameMethod = current ? `${current.replace(/_(genie3|sponge)$/, '')}_${network}` : null;
+      const next = (sameMethod && names.includes(sameMethod)) ? sameMethod : names.find((n) => n.endsWith(`_${network}`)) ?? null;
+      if (next) {
+        if (compare) {
+          this.selectedRegulatoryScoreCompare = next;
+        } else {
+          this.selectedRegulatoryScore = next;
+        }
+        changed = true;
+      }
+    }
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    if (view === 'regulatory_scores' && changed) {
+      // Same view, other network: onTabColorChange would only repaint the old score.
+      this.onColorbyPropertyChange(compare, true);
+    } else {
+      this.onTabColorChange('regulatory_scores', compare);
+    }
   }
 
   public hasFurtherAttributes(compare: boolean = false): boolean {
@@ -1039,8 +1169,10 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         return !this.propertyAvailable('gene_expression', compare)
           && !this.propertyAvailable('pathway_activity', compare)
           && !this.hasDgeaData(compare);
-      case 'RNA Regulatory Scores':
-        return !this.propertyAvailable('regulatory_scores', compare) && !this.propertyAvailable('tf_activity', compare);
+      case 'Regulatory Activity (RNA)':
+        return !this.propertyAvailable('regulatory_scores', compare)
+          && !this.propertyAvailable('tf_activity', compare)
+          && !this.propertyAvailable('cell_comp_tf_activity_similarity', compare);
       case 'ATAC / Multiome': {
         const m = compare ? this.metaCompare : this.meta;
         const footprintUrls = compare ? this.footprintPlotUrlsCompare : this.footprintPlotUrls;
@@ -1051,9 +1183,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
           && (motifs?.length ?? 0) === 0
           && !m?.['peak_stats'];
       }
-      case 'LIANA+':
-        return !this.propertyAvailable('ligand_receptor_relationships', compare)
-          && !this.propertyAvailable('cell_comp_tf_activity_similarity', compare);
+      case 'Cell–Cell Communication':
+        return !this.propertyAvailable('ligand_receptor_relationships', compare);
       default:
         return false;
     }
@@ -1129,24 +1260,26 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
-  /** "Group by" of the Group Contrast tab: colours the map by that grouping and stays on the tab. */
+  /** "Group by" of the Group Contrast and Spatial Gradient tabs: colours the map by that grouping and stays on the tab. */
   public onContrastGroupingSelected(col: string, compare: boolean = false): void {
     if (!col || !this.propertyAvailable(col, compare)) return;
     this.withoutTabJump(() => this.onFurtherAttributeSelected(col, compare));
   }
 
-  /** The panel's pre-selected default grouping colours the map, but only while the Group Contrast tab is the active one. */
-  public onContrastDefaultGrouping(col: string, compare: boolean = false): void {
+  /** The panel's pre-selected default grouping colours the map, but only while the panel's own tab is the active one. */
+  public onContrastDefaultGrouping(col: string, compare: boolean = false, tab: string = 'Group Contrast'): void {
     const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
-    if (label === 'Group Contrast') this.onContrastGroupingSelected(col, compare);
+    if (label === tab) this.onContrastGroupingSelected(col, compare);
   }
 
   private applyContrastGroupingOnEnter(compare: boolean): void {
-    const panel = compare ? this.contrastPanelCompare : this.contrastPanelMain;
+    const gradient = (compare ? this.activeTabLabelCompare : this.activeTabLabel) === 'Spatial Gradient';
+    const panel = gradient ? (compare ? this.gradientPanelCompare : this.gradientPanelMain)
+      : (compare ? this.contrastPanelCompare : this.contrastPanelMain);
     if (panel?.groupCol) this.onContrastGroupingSelected(panel.groupCol, compare);
   }
 
-  /** A Show button of the Group Contrast table: the feature goes on the map (staying on the tab); null (button clicked
+  /** A Show button of the Group Contrast or Spatial Gradient table: the feature goes on the map (staying on the tab); null (button clicked
    * again) goes back to colouring by the grouping. Same routes as a Spatial Correlation pick, without opening the drawer. */
   public onContrastShow(feat: ContrastFeatureRef | null, compare: boolean = false): void {
     if (!feat) {
@@ -1177,10 +1310,59 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     });
   }
 
-  /** The DMA panel's pre-selected default grouping (new data) colours the map, but only while the DMA tab is the active one. */
+  /** The DMA panel's pre-selected default grouping (new data) colours the map, but only while its section of the
+   * Motif Activity tab is the open one. */
   public onDmaDefaultGrouping(col: string, compare: boolean = false): void {
     const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
-    if (label === 'Differential Motif Activity') this.onDmaGroupingSelected(col, compare);
+    if (label === 'Motif Activity' && this.motifSection(compare) === 'group') this.onDmaGroupingSelected(col, compare);
+  }
+
+  // ---- Motif Activity tab (ATAC): "All Spots: Summary" (chromVAR Moran's I / Geary's C) and "By Group" (DMA) ----
+
+  /** Section last opened on the Motif Activity tab, per side; null = default. */
+  private motifSectionChoice: { main: 'summary' | 'group' | null; compare: 'summary' | 'group' | null } = { main: null, compare: null };
+
+  /** The open section of the Motif Activity tab: the last one opened if its data exists, else whichever exists. */
+  public motifSection(compare: boolean = false): 'summary' | 'group' {
+    const hasSummary = this.propertyAvailable('chromvar_total_sum', compare);
+    const hasGroup = !!(compare ? this.metaCompare : this.meta)?.['diff_motif_activity_top_motifs'];
+    const chosen = this.motifSectionChoice[compare ? 'compare' : 'main'] ?? 'summary';
+    if (chosen === 'group') return hasGroup || !hasSummary ? 'group' : 'summary';
+    return hasSummary || !hasGroup ? 'summary' : 'group';
+  }
+
+  /** A section header of the Motif Activity tab was opened: the map follows it (motif activity for the summary,
+   * the "Group by" grouping for By Group), like switching between the two former tabs did. */
+  public onMotifSectionOpened(section: 'summary' | 'group', compare: boolean = false): void {
+    if (this.motifSection(compare) === section) return; // the initial [expanded] binding, or already open
+    this.motifSectionChoice[compare ? 'compare' : 'main'] = section;
+    const label = compare ? this.activeTabLabelCompare : this.activeTabLabel;
+    if (label !== 'Motif Activity') return;
+    if (section === 'group') this.applyDmaGroupingOnEnter(compare);
+    else this.onTabColorChange('chromvar_total_sum', compare);
+  }
+
+  /** A Show (or a sum of ticked motifs) of the Motif Activity summary tables reached the map: remember it for the box. */
+  public onChromvarMotifShown(motifs: string, compare: boolean = false): void {
+    (compare ? this.loadedItemByViewCompare : this.loadedItemByView)['chromvar_total_sum'] = motifs;
+  }
+
+  /** Selection box of the Motif Activity tab: the motif on the map, or the grouping while By Group colours it. */
+  public motifSelection(compare: boolean = false): { score: string; indexLabel: string; item: string | null } {
+    const view = compare ? this.selectedCompareView : this.selectedView;
+    if (view === 'chromvar_total_sum') {
+      const motif = this.shownItemForView('chromvar_total_sum', compare);
+      const n = motif ? motif.split(',').length : 0;
+      const tf = motif && n === 1 ? this.motifInfo(compare)?.[motif]?.TF : undefined;
+      const item = !motif ? null : n > 1 ? `sum of ${n} motifs` : tf ? `${motif} (${tf})` : motif;
+      return this.memo(`motifSel:${compare}`, [view, item], () => ({ score: 'ChromVAR motif activity', indexLabel: 'Motif', item }));
+    }
+    const grouping = this.motifSection(compare) === 'group' ? view : null;
+    return this.memo(`motifSel:${compare}`, [view, grouping], () => ({
+      score: grouping ? 'Differential motif activity' : 'ChromVAR motif activity',
+      indexLabel: grouping ? 'Map coloured by' : 'Motif',
+      item: grouping ? groupingLabel(grouping) : null,
+    }));
   }
 
   /** On entering the DMA tab: apply the grouping shown in its 'Group by' select. The panel is created lazily on first
@@ -1229,6 +1411,15 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       const tabs: MatTab[] = (innerGroup as any)._tabs?.toArray?.() ?? [];
       const activeTab = tabs[innerGroup.selectedIndex ?? 0];
       if (!activeTab) return false;
+      // A category opened on a tab without data (Material keeps a disabled first tab selected): open the first
+      // tab that has data instead; that index change fires the group's own selectedTabChange -> onTabChange.
+      if (activeTab.disabled) {
+        const firstEnabled = tabs.findIndex((t) => !t.disabled);
+        if (firstEnabled !== -1) {
+          innerGroup.selectedIndex = firstEnabled;
+          return true;
+        }
+      }
       this.onTabChange({ index: innerGroup.selectedIndex ?? 0, tab: activeTab } as MatTabChangeEvent, compare);
       return true;
     };
@@ -1356,12 +1547,18 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.syncClusterHighlight(compare);
     const programmatic = this.isProgrammaticTabChange;
 
-    if (tabLabel === 'Differential Motif Activity') {
-      if (!programmatic) this.applyDmaGroupingOnEnter(compare);
+    // Motif Activity: the map follows the open section (motif activity, or the By Group grouping)
+    if (tabLabel === 'Motif Activity') {
+      if (programmatic) return;
+      if (this.motifSection(compare) === 'group') this.applyDmaGroupingOnEnter(compare);
+      else this.onTabColorChange('chromvar_total_sum', compare);
       return;
     }
 
-    if (tabLabel === 'Group Contrast') {
+    // Edge Evidence: a table only; the map keeps its colouring until a target is put on it
+    if (tabLabel === 'Edge Evidence') return;
+
+    if (tabLabel === 'Group Contrast' || tabLabel === 'Spatial Gradient') {
       if (!programmatic) this.applyContrastGroupingOnEnter(compare);
       return;
     }
@@ -1475,18 +1672,29 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       return;
     }
 
+    // TF Activity shows one of two views (enrichment scores or ULM), ceRNA Module Activity the
+    // regulatory_scores view with a SPONGE score: both also pick the score's network.
+    if (tabLabel === 'TF Activity' || tabLabel === 'ceRNA Module Activity') {
+      if (programmatic) return;
+      if (tabLabel === 'ceRNA Module Activity') {
+        this.showRegulatoryNetwork('sponge', compare);
+      } else if (this.preferredTfMethod(compare) === 'ulm') {
+        this.onTabColorChange('tf_activity', compare);
+      } else {
+        this.showRegulatoryNetwork('genie3', compare);
+      }
+      return;
+    }
+
     // Map tab labels to view keys
     const tabMap: { [label: string]: string } = {
       'Cell Information': 'cell_type',
-      'Regulatory Scores': 'regulatory_scores',
       'Gene Expression': 'gene_expression',
-      'TF Activity': 'tf_activity',
       'Pathway Activity': 'pathway_activity',
-      'Cell Composition TF Activity': 'cell_comp_tf_activity_similarity',
-      'Ligand-Receptor Relationships': 'ligand_receptor_relationships',
-      "ChromVar spatial correlation : Moran's I / Geary's C": 'chromvar_total_sum',
+      'Ligand–Receptor Pairs': 'ligand_receptor_relationships',
+      'Ligand–Receptor Programs': 'ligand_receptor_relationships',
     };
-    // Differential Motif Activity, Footprints and DGEA are analysis tabs: they leave the map colouring alone.
+    // Footprints and DGEA are analysis tabs: they leave the map colouring alone (Motif Activity is handled above).
 
     newView = tabMap[tabLabel] || null;
 
@@ -1740,6 +1948,17 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     if (event.action === 'show_on_plot') {
       this.showDgeaGeneOnMainPlot(event.gene, compare);
     }
+  }
+
+  /** Edge Evidence: colour the map by a target gene's expression and stay on the tab (null: switched off, map unchanged). */
+  public onEdgeEvidenceShowTarget(gene: string | null, compare: boolean): void {
+    if (!gene || !this.propertyAvailable('gene_expression', compare)) return;
+    this.withoutTabJump(() => {
+      if (compare) this.selectedCompareView = 'gene_expression'; else this.selectedView = 'gene_expression';
+      this.onColorbyPropertyChange(compare, /* skipTabJump */ true);
+      this.onGeneExpressionSelected({ gene, action: 'gene_expression' }, compare);
+      this.fetchAndUpdate('gene_expression', gene, compare);
+    });
   }
 
   public showDgeaGeneOnMainPlot(gene: string, compare: boolean): void {
@@ -2188,7 +2407,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
         const currentProps = compare ? this.colorablePropertiesCompare : this.colorableProperties;
         const currentgroupedProperties = [
           { key: 'Scores', value: currentProps.filter((p) => scoreKeys.includes(p)) },
-          { key: 'LIANA+', value: currentProps.filter((p) => lianaKeys.includes(p)) },
+          { key: 'Local similarity (LIANA+)', value: currentProps.filter((p) => lianaKeys.includes(p)) },
           { key: 'ChromVAR', value: currentProps.filter((p) => chromvarKeys.includes(p)) },
           {
             key: 'Further Attributes', value: currentProps.filter(
@@ -2683,6 +2902,13 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     this.refreshSharedGeneExpressionDomain();
   }
 
+  /** A Show in one of the TF Activity tab's two ULM-based tables (per TF, by cell type): both sit in one tab,
+   * so the map's view has to follow the table first (a tab click did that when they were separate tabs). */
+  public onTfTableItemSelected(event: { gene: string; action: string }, view: string, mapView: string, compare: boolean = false): void {
+    if (compare) this.selectedCompareView = mapView; else this.selectedView = mapView;
+    this.onItemSelected(event, view, compare);
+  }
+
   public onItemSelected(event: { gene: string; action: string }, view: string, compare: boolean = false): void {
     const selectedMap = compare ? this.selectedItemByViewCompare : this.selectedItemByView;
     selectedMap[view] = event.gene;
@@ -2703,7 +2929,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
    * onTabColorChange) rather than the "Color hexagons by" dropdown — the tab is already the one
    * the user wants to be on, so re-deriving a tab from colorProp and jumping to it is not just
    * redundant but actively wrong whenever colorProp's own tab differs from the tab that was
-   * clicked (e.g. "Differential Motif Activity"/"Footprints" fall back to the 'cell_type' color
+   * clicked (e.g. "Footprints"/"DGEA" fall back to the 'cell_type' color
    * property, which getTabLabelForProperty maps to 'Cell Information' — without this guard,
    * clicking either tab immediately bounced back to Cell Information).
    */
@@ -4030,11 +4256,11 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
   /** A spot click updates the Cell / Cluster Information panels in place; it only jumps to one of them when the
    * user is on some other tab. Already on either of the two: stay (a click used to switch between them). The tabs of
-   * RNA Regulatory Scores stay too: they show the scores of the clicked spot, so the click is meant for them. */
+   * Regulatory Activity (RNA) stay too: they show the scores of the clicked spot, so the click is meant for them. */
   private keepsTabOnCellClick(compare: boolean): boolean {
     const label = (compare ? this.activeTabLabelCompare : this.activeTabLabel) ?? '';
     return label === 'Cell Information' || label === 'Cluster Information'
-      || TAB_CATEGORIES.find((c) => c.category === 'RNA Regulatory Scores')?.tabs.includes(label) === true;
+      || TAB_CATEGORIES.find((c) => c.category === 'Regulatory Activity (RNA)')?.tabs.includes(label) === true;
   }
 
   public displayCellDetails(cell: CellFeature, compare: boolean = false): void {
@@ -5063,7 +5289,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     tour.addStep({
       id: 'info-btn-dropdown',
       attachTo: { element: '#color-by-property', on: 'left' },
-      text: 'This button allows you to select the view you want to access. You can choose different regulatory scores, LIANA+ scores, Leiden Clustering and more. You can color by your obs columns in the view',
+      text: 'This button allows you to select the view you want to access. You can choose TF and ceRNA activity scores, ligand–receptor scores, Leiden Clustering and more. You can color by your obs columns in the view',
       buttons: [{ text: "Done", action: tour.complete }]
     });
 
@@ -5090,7 +5316,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     tour.start();
   }
 
-  public globalRegulatoryScoresTutorial(): void {
+  public globalRegulatoryScoresTutorial(network: 'genie3' | 'sponge' = 'genie3'): void {
     const tour = new Shepherd.Tour({
       useModalOverlay: true,
       defaultStepOptions: {
@@ -5100,15 +5326,15 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     tour.addStep({
       id: 'global-regulatory-scores',
-      attachTo: { element: '#global-regulatory-scores-info', on: 'left' },
-      text: 'The global regulatory scores summarize overall regulatory activity per gene set by aggregating the scores over all cells. They can be used to identify genesets with overall high regulatory activity or to find general candidate genesets to prioritize for further analysis.',
+      attachTo: { element: `#global-regulatory-scores-info${network === 'sponge' ? '-cerna' : ''}`, on: 'left' },
+      text: `The summary over all spots gives one value per ${network === 'sponge' ? 'ceRNA module' : 'TF regulon'}: its mean activity score, or with the Statistic switch its spatial autocorrelation (Moran's I / Geary's C). Use it to find ${network === 'sponge' ? 'modules' : 'TFs'} that are active overall or form spatial patterns, and click Show to colour the map.`,
       buttons: [{ text: "Done", action: tour.complete }]
     });
 
     tour.start();
   }
 
-  public networkRegulatoryScoresTutorial(): void {
+  public networkRegulatoryScoresTutorial(network: 'genie3' | 'sponge' = 'genie3'): void {
     const tour = new Shepherd.Tour({
       useModalOverlay: true,
       defaultStepOptions: {
@@ -5118,15 +5344,15 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     tour.addStep({
       id: 'network-regulatory-scores',
-      attachTo: { element: '#network-regulatory-scores-info', on: 'left' },
-      text: 'The network regulatory scores show the activity of sets of genes, derived from the regulatory network, aggregated over all cells. They can be used to identify which cells are most likely to be regulated by a given gene set and to find candidate genesets that are active in specific cell populations.',
+      attachTo: { element: `#network-regulatory-scores-info${network === 'sponge' ? '-cerna' : ''}`, on: 'left' },
+      text: `The network graph shows the ${network === 'sponge' ? 'ceRNA module around the selected hub gene (SPONGE edges)' : "selected TF and its targets (the TF's regulon)"}: the set whose activity is scored per spot. Use the sliders to keep only the strongest edges.`,
       buttons: [{ text: "Done", action: tour.complete }]
     });
 
     tour.start();
   }
 
-  public cellRegulatoryScoresTutorial(): void {
+  public cellRegulatoryScoresTutorial(network: 'genie3' | 'sponge' = 'genie3'): void {
     const tour = new Shepherd.Tour({
       useModalOverlay: true,
       defaultStepOptions: {
@@ -5136,8 +5362,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
 
     tour.addStep({
       id: 'cell-regulatory-scores',
-      attachTo: { element: '#cell-regulatory-scores-info', on: 'left' },
-      text: 'The cell regulatory scores show the activity of sets of genes, derived from the regulatory network, in each cell. They can be used to identify which cells are most likely to be regulated by a given gene set and to find candidate genesets that are active in specific cell populations.',
+      attachTo: { element: `#cell-regulatory-scores-info${network === 'sponge' ? '-cerna' : ''}`, on: 'left' },
+      text: `Activity of every ${network === 'sponge' ? 'ceRNA module' : 'TF regulon'} in the spot you clicked on the map, for each scoring method. Use it to see which programs are active in a particular spot.`,
       buttons: [{ text: "Done", action: tour.complete }]
     });
 
@@ -5155,6 +5381,9 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
     let legendTitle = titleText && String(titleText).trim() ? titleText : this.label(viewVariablesToUpdate.view);
     // Name the table row the colours show (gene, TF, motif, pathway, pair, ...), e.g. "Gene Expression: GFAP".
     const shownItem = this.shownItemForView(viewVariablesToUpdate.view, !viewVariablesToUpdate.isMainView);
+    if (viewVariablesToUpdate.view === 'ligand_receptor_relationships' && this.ligandReceptorMapShowsProgram(!viewVariablesToUpdate.isMainView)) {
+      legendTitle = 'Ligand–Receptor Program';
+    }
     if (shownItem && viewVariablesToUpdate.getLegendType() !== 'categorical') {
       legendTitle = `${legendTitle}: ${viewVariablesToUpdate.view === 'gene_expression' ? this.geneLabel(shownItem) : shownItem}`;
     }
@@ -5955,6 +6184,83 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
   /**
    * Visualize GRN graph using D3 (reuse TF Gene-Net logic)
    */
+  /** Edge colours of the GRN evaluation graph (network_assembly.R in swarm_nextflow): the grade of the edge's deciding motif. */
+  private static readonly GRN_EDGE_GRADES: { color: string; label: string }[] = [
+    { color: 'green', label: 'motif in a linked peak, footprint supports binding' },
+    { color: 'yellow', label: 'motif in a linked peak, footprint inconclusive' },
+    { color: 'red', label: 'motif in a linked peak, footprint does not support binding' },
+    { color: 'blue', label: 'TF has a motif, but none in the linked peaks' },
+    { color: 'gray', label: 'no motif known for the TF' },
+    { color: 'black', label: 'no peaks linked to the gene' },
+  ];
+
+  /** Legend over the top-left corner of a GRN evaluation graph: node and edge encodings, only those the graph uses.
+   * Click its title to fold it. */
+  private drawGrnGraphLegend(containerId: string, graphData: any): void {
+    const nodes: any[] = graphData?.nodes ?? [];
+    const links: any[] = graphData?.links ?? [];
+    const fills = new Set(nodes.map((n) => n.node_fill));
+    const colors = new Set(links.map((l) => l.edge_color));
+    const hasDash = (v: string) => links.some((l) => String(l.edge_dash || '0') === v);
+    const hasWidth = (v: number) => links.some((l) => Number(l.edge_width || 1) === v);
+
+    const nodeRows = [
+      { fill: '#ff7f0e', r: 8, label: 'TF in the prior GRN' },
+      { fill: '#1f77b4', r: 8, label: 'de novo TF (motif evidence only)' },
+      { fill: '#cccccc', r: 6, label: 'target gene' },
+    ].filter((n) => fills.has(n.fill));
+    const edgeRows = HexagonPlotComponent.GRN_EDGE_GRADES.filter((e) => colors.has(e.color));
+    const styleRows = [
+      hasDash('0') && { dash: '0', width: 1.5, label: 'solid: motif in a promoter-proximal linked peak' },
+      hasDash('4,4') && { dash: '4,4', width: 1.5, label: 'dashed: motif in distal linked peaks only' },
+      hasWidth(3) && { dash: '0', width: 3, label: 'thick: motif in the gene promoter' },
+    ].filter(Boolean) as { dash: string; width: number; label: string }[];
+
+    const box = d3.select(containerId).append('div').attr('class', 'grn-graph-legend')
+      .style('position', 'absolute').style('top', '8px').style('left', '8px').style('z-index', '2')
+      .style('background', 'rgba(255,255,255,0.92)').style('border', '1px solid #ddd').style('border-radius', '4px')
+      .style('padding', '6px 8px').style('font-size', '11px').style('line-height', '16px').style('color', '#333')
+      .style('max-width', '340px');
+    const title = box.append('div').style('font-weight', '600').style('cursor', 'pointer').text('Legend ▾');
+    const body = box.append('div');
+    title.on('click', () => {
+      const hidden = body.style('display') === 'none';
+      body.style('display', hidden ? 'block' : 'none');
+      title.text(hidden ? 'Legend ▾' : 'Legend ▸');
+    });
+
+    const section = (name: string) => body.append('div').style('margin-top', '4px').style('font-weight', '600').text(name);
+    const row = () => body.append('div').style('display', 'flex').style('align-items', 'center').style('gap', '6px');
+    const swatch = (r: d3.Selection<HTMLDivElement, unknown, HTMLElement, any>) =>
+      r.append('svg').attr('width', 24).attr('height', 12).style('flex-shrink', '0');
+
+    if (nodeRows.length) {
+      section('Nodes');
+      for (const n of nodeRows) {
+        const r = row();
+        swatch(r).append('circle').attr('cx', 12).attr('cy', 6).attr('r', n.r - 2).attr('fill', n.fill);
+        r.append('span').text(n.label);
+      }
+    }
+    if (edgeRows.length) {
+      section('Edge colour: evidence for TF → gene');
+      for (const e of edgeRows) {
+        const r = row();
+        swatch(r).append('line').attr('x1', 2).attr('x2', 22).attr('y1', 6).attr('y2', 6).attr('stroke', e.color).attr('stroke-width', 3);
+        r.append('span').text(e.label);
+      }
+    }
+    if (styleRows.length) {
+      section('Edge style');
+      for (const st of styleRows) {
+        const r = row();
+        swatch(r).append('line').attr('x1', 2).attr('x2', 22).attr('y1', 6).attr('y2', 6).attr('stroke', '#666')
+          .attr('stroke-width', st.width).style('stroke-dasharray', st.dash);
+        r.append('span').text(st.label);
+      }
+    }
+  }
+
   private visualizeGrnGraph(graphData: any, compare: boolean = false, filterMode?: 'prior' | 'extended' | 'full'): void {
     // If filterMode not provided, get it from component state
     if (!filterMode) {
@@ -6006,6 +6312,8 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
       .attr('height', height)
       .style('background-color', '#f8f9fa')
       .style('border', '1px solid #ddd');
+
+    this.drawGrnGraphLegend(containerId, graphData);
 
     // Add zoom behavior
     const g = svg.append('g');

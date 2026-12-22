@@ -200,6 +200,17 @@
   }
 }
 
+// A map the user has made big (see MapSizeService) can be taller than the page, which never scrolls as a whole. The
+// map column scrolls instead, so the dropdowns and buttons under the map stay reachable and the tab panel to the
+// right is untouched.
+#main-visualization:not(.compare-mode) .map-column {
+  max-height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-right: 10px; // room for the scrollbar, so it does not cover the "?" of the last dropdown
+}
+
 // Single-mode: compare-mode-toggles-divider sits right below the hex map
 .dataset-view-box:not(.compare-view-box) .map-column {
   position: relative;
@@ -247,7 +258,9 @@
   justify-content: center;
 }
 
-#compare-button, #live-corr-button, #same-scale-button {
+#compare-button,
+#live-corr-button,
+#same-scale-button {
   background-color: var(--swarm-accent);
   color: #fff;
   font-weight: 700;
@@ -550,7 +563,7 @@ select {
 
 .metadata-tables-compare {
   .mat-tab-body-content {
-    > div {
+    >div {
       max-width: 900px;
       margin: 0 auto;
       width: 100%;
@@ -623,7 +636,7 @@ select {
   .mat-tab-body-content {
     padding: 0 !important;
 
-    > div {
+    >div {
       padding: 24px;
       max-width: 900px;
       margin: 0 auto;
@@ -634,7 +647,7 @@ select {
         max-width: 1000px;
         margin: 0 auto;
 
-        > div {
+        >div {
           display: flex;
           flex-direction: column;
           gap: 12px;
@@ -657,22 +670,22 @@ select {
   // overflow:auto ancestors to land on) down to exactly one: the innermost body-content, which is
   // the actual per-tab content (Cell Information fields, tables, etc.).
   ::ng-deep .category-tab-group,
-  ::ng-deep .mat-mdc-tab-body-content > mat-tab-group {
+  ::ng-deep .mat-mdc-tab-body-content>mat-tab-group {
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
 
-    > .mat-mdc-tab-header {
+    >.mat-mdc-tab-header {
       flex: 0 0 auto;
     }
 
-    > .mat-mdc-tab-body-wrapper {
+    >.mat-mdc-tab-body-wrapper {
       flex: 1 1 auto;
       min-height: 0;
       overflow: hidden;
 
-      > .mat-mdc-tab-body {
+      >.mat-mdc-tab-body {
         height: 100%;
       }
     }
@@ -681,7 +694,7 @@ select {
   // Outer level: its own body-content only ever hosts one inner <mat-tab-group> (see above), so it
   // just fills the space and lets that inner group's own body-content (below) be the one that
   // actually scrolls -- no independent scrollbar here.
-  ::ng-deep .category-tab-group > .mat-mdc-tab-body-wrapper > .mat-mdc-tab-body > .mat-mdc-tab-body-content {
+  ::ng-deep .category-tab-group>.mat-mdc-tab-body-wrapper>.mat-mdc-tab-body>.mat-mdc-tab-body-content {
     height: 100%;
     overflow: hidden;
     display: flex;
@@ -692,7 +705,7 @@ select {
   // overflow-x hidden (not auto/visible) so a wide element inside (e.g. a table/heatmap with its
   // own explicit horizontal-scroll container) can't also make *this* box scroll sideways --
   // horizontal scrolling stays local to whichever inner element declares it.
-  ::ng-deep .mat-mdc-tab-body-content > mat-tab-group > .mat-mdc-tab-body-wrapper > .mat-mdc-tab-body > .mat-mdc-tab-body-content {
+  ::ng-deep .mat-mdc-tab-body-content>mat-tab-group>.mat-mdc-tab-body-wrapper>.mat-mdc-tab-body>.mat-mdc-tab-body-content {
     height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
@@ -718,7 +731,9 @@ select {
   // -tracking/-weight are official tokens for the font-family/letter-spacing/weight (the same
   // token family --mat-tab-header-label-text-size already used above); text-transform has no such
   // token, so that one still needs ::ng-deep.
-  --mat-tab-header-label-text-font: Roboto, "Helvetica Neue", sans-serif;
+  --mat-tab-header-label-text-font: Roboto,
+  "Helvetica Neue",
+  sans-serif;
   --mat-tab-header-label-text-tracking: normal;
   --mat-tab-header-label-text-weight: 500;
 
@@ -731,7 +746,7 @@ select {
   // the two-layer split introduced by grouping the real tabs under categories and stacks on top of
   // the inner bar above; without this override both levels would take the same height, adding a
   // second full-size bar's worth of height purely for category navigation.
-  ::ng-deep .category-tab-group > .mat-mdc-tab-header {
+  ::ng-deep .category-tab-group>.mat-mdc-tab-header {
     .mdc-tab {
       height: 20px !important;
       min-width: 0 !important;
@@ -748,12 +763,12 @@ select {
   // the outer category bar reuses this app's existing "highlighted section" pairing (see e.g.
   // live-correlation-drawer's .metric-card.highlight); plain white for the inner real-tab bar
   // keeps it visually part of the white content below it, just with its own crisp divider.
-  ::ng-deep .category-tab-group > .mat-mdc-tab-header {
+  ::ng-deep .category-tab-group>.mat-mdc-tab-header {
     background: var(--swarm-accent-soft);
     border-bottom: 1px solid var(--swarm-accent-border);
   }
 
-  ::ng-deep .mat-mdc-tab-body-content > mat-tab-group > .mat-mdc-tab-header {
+  ::ng-deep .mat-mdc-tab-body-content>mat-tab-group>.mat-mdc-tab-header {
     background: #ffffff;
     border-bottom: 1px solid var(--swarm-border);
   }
@@ -769,10 +784,10 @@ select {
     align-items: stretch;
   }
 
-  .graph-block > #aucell_graph_genie3,
-  .graph-block > #aucell_graph_sponge,
-  .graph-block > #aucell_graph_genie3_compare,
-  .graph-block > #aucell_graph_sponge_compare {
+  .graph-block>#aucell_graph_genie3,
+  .graph-block>#aucell_graph_sponge,
+  .graph-block>#aucell_graph_genie3_compare,
+  .graph-block>#aucell_graph_sponge_compare {
     min-height: 200px;
   }
 }
@@ -788,12 +803,23 @@ select {
 // Compare mode: the toolbar under the map is only as wide as the map column, so the two compare-only buttons
 // show their icon only (their tooltip says what they do); the circles/hexagons toggle keeps its width.
 .compare-mode-toggles-divider {
+
   #live-corr-button .btn-label,
   #same-scale-button .btn-label {
     display: none;
   }
+
   #live-corr-button,
   #same-scale-button {
     padding: 0 0.6rem;
   }
+}
+
+/* TF Activity: Enrichment / Linear model (ULM) switch, with room above and below. */
+/* Projected into the panel's toolbar row (below the selection box, network badge on the right) */
+.tf-method-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
 }

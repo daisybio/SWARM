@@ -12,21 +12,42 @@
   <link rel="icon" type="image/png" href="single_bee.png" />
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons" rel="stylesheet">
-  <!-- Matomo (Cookieless privacy-compliant tracking) -->
+  <!-- Matomo: cookieless, and loaded only after the visitor accepts (consent banner, privacy dialog).
+       Before that nothing is sent to the Matomo server, not even the request for matomo.js. -->
   <script>
     var _paq = window._paq = window._paq || [];
-    /* Cookieless tracking: strictly disable cookies and respect Do Not Track */
+    _paq.push(['requireConsent']);
     _paq.push(['disableCookies']);
     _paq.push(['setDoNotTrack', true]);
     _paq.push(['trackPageView']);
     _paq.push(['enableLinkTracking']);
-    (function () {
-      var u = "//exbio.wzw.tum.de/matomo/";
-      _paq.push(['setTrackerUrl', u + 'matomo.php']);
-      _paq.push(['setSiteId', '6']);
-      var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
-      g.async = true; g.src = u + 'matomo.js'; s.parentNode.insertBefore(g, s);
-    })();
+    _paq.push(['setTrackerUrl', '//exbio.wzw.tum.de/matomo/matomo.php']);
+    _paq.push(['setSiteId', '6']);
+    window.swarmAnalytics = {
+      key: 'swarm_analytics_consent',
+      loaded: false,
+      get: function () { try { return localStorage.getItem(this.key); } catch (e) { return null; } },
+      set: function (v) { try { localStorage.setItem(this.key, v); } catch (e) { } },
+      grant: function () { this.set('granted'); _paq.push(['setConsentGiven']); this.load(); },
+      deny: function () { this.set('denied'); _paq.push(['forgetConsentGiven']); },
+      load: function () {
+        if (this.loaded) { return; }
+        this.loaded = true;
+        var d = document, g = d.createElement('script'), s = d.getElementsByTagName('script')[0];
+        g.async = true; g.src = '//exbio.wzw.tum.de/matomo/matomo.js'; s.parentNode.insertBefore(g, s);
+      }
+    };
+    try {
+      // An opt-out stored by the earlier opt-out toggle counts as declined
+      if (localStorage.getItem('swarm_matomo_optout') === 'true' && !window.swarmAnalytics.get()) {
+        window.swarmAnalytics.set('denied');
+      }
+      localStorage.removeItem('swarm_matomo_optout');
+    } catch (e) { }
+    if (window.swarmAnalytics.get() === 'granted') {
+      _paq.push(['setConsentGiven']);
+      window.swarmAnalytics.load();
+    }
   </script>
   <!-- End Matomo Code -->
 </head>

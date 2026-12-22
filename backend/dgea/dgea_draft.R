@@ -6,8 +6,10 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
-in_dir   <- "/workspaces/mopitas-mapra/backend/dgea/export_for_seurat"
-out_json <- "/workspaces/mopitas-mapra/backend/dgea/results/dgea_results.json"
+# Usage: Rscript dgea_draft.R [export_dir] [out_json]
+args     <- commandArgs(trailingOnly = TRUE)
+in_dir   <- if (length(args) >= 1) args[1] else "/path/to/SWARM/backend/dgea/export_for_seurat"
+out_json <- if (length(args) >= 2) args[2] else "/path/to/SWARM/backend/dgea/results/dgea_results.json"
 
 wanted_obs_cols <- c("cell_type", "leiden", "niche_cluster")
 
@@ -521,14 +523,28 @@ mat <- ReadMtx(
 )
 meta <- read.csv(file.path(in_dir, "metadata.csv"), row.names = 1, check.names = FALSE)
 
+# h5ad_to_seurat.py writes whether the exported matrix is raw counts or already log-normalised
+# (an object without counts layer / .raw). An already normalised matrix goes straight into the
+# "data" layer; running NormalizeData on it would normalise and log-transform it a second time.
+kind_file   <- file.path(in_dir, "matrix_kind.txt")
+matrix_kind <- if (file.exists(kind_file)) trimws(readLines(kind_file, n = 1)) else "counts"
+if (!matrix_kind %in% c("counts", "lognorm")) stop("unknown matrix_kind: ", matrix_kind)
+message("Matrix kind: ", matrix_kind)
+
 seu <- CreateSeuratObject(counts = mat, meta.data = meta, assay = "RNA")
 DefaultAssay(seu) <- "RNA"
+
+if (matrix_kind == "lognorm") {
+  seu <- SetAssayData(seu, layer = "data", new.data = mat)
+}
 
 if (filter_in_tissue && ("in_tissue" %in% colnames(seu@meta.data))) {
   seu <- subset(seu, subset = in_tissue == 1)
 }
 
-seu <- NormalizeData(seu)
+if (matrix_kind == "counts") {
+  seu <- NormalizeData(seu)
+}
 
 # =========================
 # Run

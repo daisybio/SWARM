@@ -13,6 +13,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { InfoService } from '../info.service';
 import { GeneSymbolService } from '../gene-symbol.service';
 import { GeneSymbolPipe } from '../gene-symbol.pipe';
+import { NetworkBadgeComponent, RegulatoryNetworkInfo } from '../network-badge/network-badge.component';
 
 type TableData = { [col: string]: { [index: string]: string | number } } | string[];
 
@@ -24,6 +25,11 @@ export interface RegulatorySliderData {
 }
 
 /**
+ * Since 2026-12-20 one instance per network (`network` input): 'genie3' in the TF Activity tab
+ * (Enrichment), 'sponge' in the ceRNA Module Activity tab, each with its own network badge, the
+ * accordion All Spots: Summary / network graph / Selected Spot. The history below describes the
+ * earlier single panel that showed both networks.
+ *
  * Renders the "Regulatory Scores"/"Compare - Regulatory Scores" sidebar tab for one side (main or
  * compare) — the Genie3/SpongEffects `<app-table>`s (both the dataset-wide "Global Regulatory
  * Scores" pair and the per-cell "Cell Regulatory Scores" pair), the Genie3/Sponge gene-set
@@ -165,6 +171,7 @@ export interface RegulatorySliderData {
     MatButtonModule,
     MatTooltipModule,
     GeneSymbolPipe,
+    NetworkBadgeComponent,
   ],
   templateUrl: './regulatory-scores-panel.component.html',
   styleUrls: ['./regulatory-scores-panel.component.scss'],
@@ -177,9 +184,23 @@ export class RegulatoryScoresPanelComponent {
      * lines show the symbol with the id kept alongside it rather than replaced by it.
      */
     public geneSymbols: GeneSymbolService,
-  ) {}
+  ) { }
 
   @Input() isCompare = false;
+
+  /** Which network this instance shows: 'genie3' (TF regulons, TF Activity tab) or 'sponge' (ceRNA
+   * modules, ceRNA Module Activity tab). One instance per tab; the other network's inputs are
+   * ignored. */
+  @Input() network: 'genie3' | 'sponge' = 'genie3';
+  /** meta['regulatory_networks'].tf_enrichment / .cerna, for the network badge. */
+  @Input() networkInfo: RegulatoryNetworkInfo | null = null;
+  /** TF Activity: which method "All Spots: Summary" shows. 'ulm' shows the projected [ulmSummary] table
+   * instead of the enrichment table; the other sections stay. */
+  @Input() method: 'enrichment' | 'ulm' = 'enrichment';
+  /** false: the dataset has no enrichment scores, so the network and Selected Spot sections are left out. */
+  @Input() hasEnrichment = true;
+  /** What the "Current selection" box reports when the map shows a projected table's view (ULM, by cell type). */
+  @Input() selectionOverride: { score: string; indexLabel: string; item: string | null } | null = null;
 
   // ---- Current-selection summary (also reused by the graphs section below) ----
   /** selectedRegulatoryScore / selectedRegulatoryScoreCompare. */
@@ -291,10 +312,109 @@ export class RegulatoryScoresPanelComponent {
   ];
   readonly spongeCellActionColumns = [
     'aucell_scores_sponge',
-    'viper_scores_sponge',
+    // no VIPER for ceRNA modules (pipeline: SPONGE_SCORE_NAMES skips viper)
     'spongeffects_ssGSEA_scores_sponge',
     'spongeffects_GSVA_scores_sponge',
   ];
+
+  private static readonly SCORE_LABELS: Record<string, string> = {
+    aucell_scores: 'AUCell',
+    viper_scores: 'VIPER',
+    spongeffects_ssGSEA_scores: 'ssGSEA',
+    spongeffects_GSVA_scores: 'GSVA',
+  };
+
+  /** 'aucell_scores_genie3' -> 'AUCell'; the network is already said by the tab. */
+  scoreLabel(score: string | null): string {
+    if (!score) {
+      return 'None';
+    }
+    const base = score.replace(/_(genie3|sponge)$/, '');
+    return RegulatoryScoresPanelComponent.SCORE_LABELS[base] ?? score;
+  }
+
+  get isTf(): boolean {
+    return this.network === 'genie3';
+  }
+
+  /** What one table row stands for. */
+  get indexLabel(): string {
+    return this.isTf ? 'TF' : 'Hub gene';
+  }
+
+  get selectedGeneSet(): string | null {
+    return this.isTf ? this.selectedGeneSetGenie3 : this.selectedGeneSetSponge;
+  }
+
+  get methodList(): string {
+    return this.isTf ? 'AUCell / GSVA / ssGSEA / VIPER' : 'AUCell / GSVA / ssGSEA';
+  }
+
+  /** Info key of the methods text for this network (InfoService SCORE_INFO). */
+  get networkInfoKey(): string {
+    return this.isTf ? 'regulatory_methods_genie3' : 'regulatory_methods_sponge';
+  }
+
+  /** "?" next to the statistic dropdown: the methods of this network in raw mode (it used to show
+   * the AUCell text whatever the table showed), Moran's I / Geary's C otherwise. */
+  get statisticInfo(): string {
+    const key = this.regulatoryScoreDisplayMode === 'raw' ? this.networkInfoKey : this.regulatoryScoreDisplayMode;
+    return this.infoService.getScoreInfo(key) || '';
+  }
+
+  get summaryHeading(): string {
+    const unit = this.isTf ? 'TF regulon' : 'ceRNA module';
+    switch (this.regulatoryScoreDisplayMode) {
+      case 'moranI':
+        return `Moran's I per ${unit}`;
+      case 'gearyC':
+        return `Geary's C per ${unit}`;
+      default:
+        return `Mean Activity per ${unit}`;
+    }
+  }
+
+  get graphPanelTitle(): string {
+    return this.isTf ? 'TF Regulon Network' : 'ceRNA Module Network';
+  }
+
+  get cellHeading(): string {
+    return this.isTf ? 'TF regulon activity in spot' : 'ceRNA module activity in spot';
+  }
+
+  get tableData(): TableData {
+    return this.isTf ? this.genie3TableData : this.spongeTableData;
+  }
+
+  get actionColumns(): string[] {
+    return this.isTf ? this.genie3ActionColumns : this.spongeActionColumns;
+  }
+
+  get emptyMessage(): string {
+    return this.isTf ? this.genie3EmptyMessage : this.spongeEmptyMessage;
+  }
+
+  get elements(): string[] {
+    return this.isTf ? this.genie3Elements : this.spongeElements;
+  }
+
+  get rawData(): TableData {
+    return this.isTf ? this.genie3RawData : this.spongeRawData;
+  }
+
+  get cellActionColumns(): string[] {
+    return this.isTf ? this.genie3CellActionColumns : this.spongeCellActionColumns;
+  }
+
+  /** Guided tours (main instance only) anchor on these ids; the ceRNA instance gets its own so
+   * both tabs can exist in the DOM at once. */
+  get showTourButtons(): boolean {
+    return !this.isCompare;
+  }
+
+  tourAnchorId(kind: 'global' | 'network' | 'cell'): string {
+    return `${kind}-regulatory-scores-info${this.isTf ? '' : '-cerna'}`;
+  }
 
   get selectionLabel(): string {
     return this.isCompare ? 'Comparison selection' : 'Current selection';

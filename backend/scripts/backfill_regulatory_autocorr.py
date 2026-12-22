@@ -72,6 +72,16 @@ def _log(message: str) -> None:
     print(f"[backfill-regulatory-autocorr] {message}", flush=True)
 
 
+# obsm tables stored as arrays -> their group in uns["liana_columns"]
+LIANA_COLUMN_GROUPS = {
+    "ligand_receptor_cosine_similarity": "ligand_receptor",
+    "ligand_receptor_p_value": "ligand_receptor",
+    "ligand_receptor_category": "ligand_receptor",
+    "cell_comp_tf_activity_cosine_similarity": "cell_comp_tf_activity",
+    "cell_comp_tf_activity_category": "cell_comp_tf_activity",
+}
+
+
 def find_regulatory_keys(adata: ad.AnnData) -> list:
     return [key for key in adata.obsm.keys() if key.endswith("_genie3") or key.endswith("_sponge")]
 
@@ -103,7 +113,12 @@ def compute_regulatory_autocorr(adata: ad.AnnData, keys: list, force: bool = Fal
         try:
             score_df = adata.obsm[key]
             if not isinstance(score_df, pd.DataFrame):
-                score_df = pd.DataFrame(score_df, index=adata.obs_names)
+                # Wide LIANA tables are stored as arrays; their column names live in uns["liana_columns"]
+                # (merge_outputs.py, backfill_liana_scores.py). Without them the tables would be keyed 0..n-1.
+                group = LIANA_COLUMN_GROUPS.get(key)
+                names = adata.uns.get("liana_columns", {}).get(group) if group else None
+                columns = [str(c) for c in names] if names is not None and len(names) == np.shape(score_df)[1] else None
+                score_df = pd.DataFrame(np.asarray(score_df), index=adata.obs_names, columns=columns)
 
             if score_df.shape[1] == 0:
                 _log(f"{key}: matrix has no columns, skipping")

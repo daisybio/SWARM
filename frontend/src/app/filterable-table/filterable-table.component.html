@@ -89,12 +89,13 @@
           <td class="index-col" *ngIf="showIndexColumn" [title]="progenyIndexClick ? 'Show PROGENy genes' : indexTitle(row.index)"
             [class.clickable-index]="progenyIndexClick" (click)="progenyIndexClick && openProgenyGenes(row.index)">{{ displayIndex(row.index) }}</td>
 
-          <td *ngFor="let col of columns" class="other-col">
+          <td *ngFor="let col of columns" class="other-col"
+            [matTooltip]="cellTooltip ? cellTooltip(col, row) : ''" matTooltipPosition="below">
             <ng-container *ngIf="isMergedAction(col); else plainValue">
               <span class="merged-value" title="mean over cells">&#8709; {{ displayNumeric(row[col]) }}</span>
               <button class="btn btn-pill merged-show" [class.active]="isShown(col, row)" (click)="onShowAction(col, row)">{{ isShown(col, row) ? 'On map' : 'Show' }}</button>
             </ng-container>
-            <ng-template #plainValue>{{ displayNumeric(row[col]) }}</ng-template>
+            <ng-template #plainValue><span *ngIf="cellClass; else bareValue" [class]="cellClass(col, row)">{{ cellText(col, row[col]) }}</span><ng-template #bareValue>{{ cellText(col, row[col]) }}</ng-template></ng-template>
           </td>
 
           <td *ngFor="let action of separateActions()" class="action-col">
@@ -119,7 +120,7 @@
           <td *ngFor="let a of customActions" class="action-col">
             <button class="btn btn-pill" [class.active]="isCustomActive(a, row)" [class.inactive]="!a.valueOf(row)" [attr.aria-disabled]="!a.valueOf(row)"
               [matTooltip]="a.tooltip(row, a.valueOf(row), isCustomActive(a, row))" matTooltipPosition="below"
-              (click)="onCustomAction(a, row)">{{ isCustomActive(a, row) ? 'On map' : 'Show' }}</button>
+              (click)="onCustomAction(a, row)">{{ isCustomActive(a, row) ? (a.labels?.[1] ?? 'On map') : (a.labels?.[0] ?? 'Show') }}</button>
           </td>
         </tr>
       </tbody>

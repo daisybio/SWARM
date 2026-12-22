@@ -205,11 +205,11 @@ const FIELD_INFO: Record<string, string> = {
   pct_counts_in_top_500_genes: 'Percentage of this cell\'s total counts coming from its top 500 most highly expressed genes.',
 
   chromvar_total_sum: 'Summed chromVar deviation score across all transcription-factor motifs — a rough summary of overall regulatory/chromatin activity in this cell.',
-  aucell_genie3: 'AUCell activity score for each TF-GRN regulon/gene set in this cell: how strongly that gene set\'s expression is enriched relative to all genes.',
-  aucell_sponge: 'AUCell activity score for each SPONGE-inferred regulon/gene set in this cell.',
+  aucell_genie3: 'AUCell activity of each TF regulon in this spot: how high its targets rank among all genes of the spot.',
+  aucell_sponge: 'AUCell activity of each ceRNA module in this spot.',
   'motif_*': 'chromVar accessibility deviation score for this transcription-factor motif family — higher values indicate greater predicted regulatory activity of that motif in this cell.',
 
-  regulatory_scores: 'Raw regulatory-network (TF-GRN/SPONGE) AUCell score most recently used to color the map. Per spot: mean over the mapped cells (mass-normalised).',
+  regulatory_scores: 'TF regulon or ceRNA module activity score (AUCell, GSVA, ssGSEA or VIPER) most recently used to color the map. Per spot: mean over the mapped cells (mass-normalised).',
   gene_expression: "Expression value of the currently selected gene, as last used to color the map.",
   tf_activity: 'Transcription-factor activity score (from motif/chromVar analysis) most recently used to color the map.',
   pathway_activity: 'Pathway activity score most recently used to color the map.',
@@ -291,7 +291,7 @@ const SCORE_INFO: Record<string, string> = {
 
   // LIANA+ Cellular Communication & Activity
   ligand_receptor:
-    'LIANA+ bivariate spatial analysis measuring local intercellular communication between ligand- and receptor-expressing spots in the tissue microenvironment.',
+    'Computed with LIANA+. Bivariate spatial analysis measuring local intercellular communication between ligand- and receptor-expressing spots in the tissue microenvironment.',
   cosine_similarity:
     'Local Cosine Similarity: Quantifies directional alignment and co-expression intensity between ligand and receptor in neighboring spatial spots.',
   lr_p_value:
@@ -301,9 +301,19 @@ const SCORE_INFO: Record<string, string> = {
   nmf_factors:
     'Non-negative Matrix Factorization (NMF): Decomposes spatial cell-cell communication into low-dimensional latent spatial communication programs.',
   cell_comp_tf_activity:
-    'LIANA+ bivariate similarity evaluating local spatial correlation between predicted cell-type abundance and transcription factor activity.',
+    'Local spatial similarity (LIANA+ bivariate, cosine) between the predicted abundance of a cell type and the ULM activity of a TF: where both are high together. Uses the same ULM TF activity as TF Activity → Linear model.',
   tf_activity_ulm:
-    'decoupleR Univariate Linear Model (ULM) z-score estimating transcription factor activity from target gene expression weights in DoRothEA regulons.',
+    "decoupleR univariate linear model (ULM): per spot, regresses expression on the TF's target weights; the score is the t-value of that fit, with a BH-adjusted p-value. Network: this sample's GRN from the samplesheet if one was given, otherwise CollecTRI (prior, signed). Signed weights let repressed targets count against the TF; GENIE3 weights are all positive, so then only targets going up count.",
+  regulatory_methods_genie3:
+    "Activity of each TF's target set (regulon) per spot. Shows where a program is active, not support for single TF→target edges. AUCell: area under the recovery curve of the targets among the spot's top-ranked genes, compared with the other genes of that spot (0–1, unsigned). GSVA and ssGSEA: enrichment of the targets relative to the other spots, so values depend on the rest of the dataset (unsigned). VIPER: enrichment with each target's direction (mode estimated from correlation) and likelihood weight (signed). Only the top regulons are scored (≥10 targets, ranked by edge weight); all four use the same network. In mapped (Tangram) datasets a spot value is the mean over the cells mapped to that spot.",
+  regulatory_methods_sponge:
+    "Activity of each ceRNA module per spot: a hub gene and the RNAs it competes with for shared microRNAs (SPONGE network from a patient cohort). Shows where a module is active, not support for single ceRNA pairs. AUCell: rank of the module's genes within the spot (0–1). GSVA and ssGSEA: enrichment relative to the other spots, so values depend on the rest of the dataset. All unsigned; no VIPER for ceRNA modules.",
+  network_badge:
+    'Network the scores were computed on. inferred from this sample: learned from this dataset (e.g. GENIE3 co-expression), so scoring the same data is partly circular. inferred from a cohort: learned from an external patient cohort (e.g. GENIE3 or SPONGE on TCGA). inferred: learned from data, source not recorded. prior: curated, independent of the data (CollecTRI, OmniPath). signed: edges are activating or repressing; unsigned: edges only have a weight.',
+  tf_method_switch:
+    'Enrichment (AUCell, GSVA, ssGSEA, VIPER): is the target set ranked high in this spot? Linear model (decoupleR ULM): do the targets, weighted (and signed) by the network, deviate in this spot? Both use the same network when the samplesheet gives one; ULM falls back to CollecTRI otherwise.',
+  edge_evidence:
+    'One row per TF to target edge. RNA columns: the edge weight and rank in the network the TF activity used, and how TF and target expression go together over the spots (Pearson r, bivariate Moran\'s I). With a GRN evaluation (ATAC), its grade and the numbers behind it: prior or de novo, linked and passing peaks, the deciding motif, motif counts, enrichment and footprint. Hover a column header for its definition.',
   pathway_activity_mlm:
     'decoupleR Multivariate Linear Model (MLM) score estimating signaling pathway activation from PROGENy responsive footprint genes.',
 

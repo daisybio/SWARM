@@ -1,15 +1,13 @@
-- networks/     contains one GENIE3 network and one SPONGE network 
-- datasets/     contains the xenium dataset as zarr file and a visium dataset
+# Backend
 
-(networks/ and datasets/ might be too large)
+FastAPI server of the web tool.
 
-- gene_set_ES/  contains a R project with two main files
-                - genie_regulonES.Rmd --> calculates the VIPER score (and trying other scores)
-                - spongEffects.Rmd --> experimenting with spongEffects
-- pipeline_upload.py  receives uploads of swarm_nextflow results (POST /api/upload_pipeline_results)
-- calc_multiome_scores/  compute_additional_footprints.R for on-demand footprinting (with the two R
-                scripts it sources) and multiome analysis notebooks.
-- calc_R_scores/calc_scores.R, calc_python_scores/add_to_adata.py and calc_liana.py
-                are run by the backfill scripts in scripts/. The rest of the former server-side
-                upload pipeline (app.py, calc_python_scores/calc_scores.py, ...) is at the git
-                tag legacy-upload.
+- `main.py`: API routes and the default datasets (`DEFAULT_DATASETS`)
+- `dataset_management.py`, `dataset_structure.py`: registry of the dataset folders in `data/`
+- `pipeline_upload.py`: receives results of the [SWARM Nextflow pipeline](https://github.com/daisybio/SWARM-Nextflow) (`POST /api/upload_pipeline_results`)
+- `group_contrast.py`, `spatial_gradient.py`, `spatial_correlation.py`, `edge_evidence.py`: interactive analyses
+- `calc_multiome_scores/`: footprints computed on demand (`compute_additional_footprints.R` and the scripts it sources) and multiome analysis code
+- `scripts/`: add single scores to existing dataset folders, convert older folders to the format of the pipeline
+- `resources/`: lookup tables read at runtime
+
+Datasets go to `data/`, which is not tracked. Copy `.env.example` to `.env` and set `SESSION_SECRET_KEY` before starting the server.

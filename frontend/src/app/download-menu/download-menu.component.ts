@@ -178,12 +178,16 @@ export class DownloadMenuComponent {
     HexagonViewComponent.mainInstance?.fillCloneWithAllCells(clonedSvg); // Xenium: all cells, not the on-screen sample
     if (!this.includeHighlights) this.stripHighlights(clonedSvg);
     if (this.includeLegend) {
+      // the on-screen map's viewBox (it follows the frame's shape), read before the legend extends the clone's
+      const vb0 = (svg as unknown as SVGSVGElement).viewBox.baseVal;
+      const vbw = vb0?.width || 1000;
+      const vbh = vb0?.height || 1000;
       this.appendLegend(clonedSvg, svg.getBoundingClientRect());
       // a viewBox-only SVG: give it a size so it opens in the same aspect as the extended viewBox
       const vbn = clonedSvg.viewBox.baseVal;
       const r = svg.getBoundingClientRect();
       if (vbn.width > 0 && r.width > 0 && r.height > 0) {
-        const sc = Math.min(r.width / 1000, r.height / 1000); // original viewBox is 1000 x 1000
+        const sc = Math.min(r.width / vbw, r.height / vbh); // screen px per viewBox unit
         clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
         clonedSvg.setAttribute('xmlns:xlink', 'http://www.w3.org/1999/xlink');
         clonedSvg.setAttribute('width', String(vbn.width * sc));

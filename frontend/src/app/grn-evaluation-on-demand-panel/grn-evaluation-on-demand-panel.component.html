@@ -46,7 +46,7 @@
     </mat-checkbox>
 
     <!-- Compute Button -->
-    <button class="hx-btn hx-btn-upload" [disabled]="isComputingOnDemandGrn" (click)="computeRequested.emit()">
+    <button class="swarm-button" [disabled]="isComputingOnDemandGrn" (click)="computeRequested.emit()">
       <mat-icon *ngIf="!isComputingOnDemandGrn">play_arrow</mat-icon>
       <span *ngIf="!isComputingOnDemandGrn">Compute GRN Evaluation</span>
       <span *ngIf="isComputingOnDemandGrn">

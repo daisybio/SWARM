@@ -22,3 +22,17 @@ h4 {
 .swap { margin-top: -18px; }
 .summary { margin: 10px 0 6px; font-size: 0.9rem; }
 .note { color: #555; font-size: 0.8rem; margin-top: 4px; }
+
+.mode-toggle { display: flex; justify-content: center; margin: 0 0 10px; }
+.wide { min-width: 220px; flex: 1 1 220px; }
+.section-grid { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px; font-size: 0.85rem; overflow: hidden; }
+.section-head, .section-row { display: grid; grid-template-columns: minmax(80px, 1.1fr) minmax(0, 1fr) minmax(0, 1.2fr) 8px minmax(0, 1.2fr); gap: 8px; align-items: center; }
+.section-head { color: #555; font-size: 0.75rem; }
+.section-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.section-state { grid-column: 2 / span 4; color: #555; }
+.cell-select { border-bottom: 1px solid #bbb; padding: 2px 0; font-size: 0.85rem; min-width: 0; width: 100%; }
+.view-toggle { display: flex; justify-content: center; margin: 6px 0 10px; }
+.dist-head { display: flex; justify-content: center; }
+.more { display: flex; gap: 12px; align-items: center; font-size: 0.78rem; color: #666666; margin: 6px 0 2px; }
+.link { border: none; background: none; padding: 0; color: #2563eb; cursor: pointer; font: inherit; }
+.link:disabled { color: #999999; cursor: default; }

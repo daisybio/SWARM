@@ -26,6 +26,8 @@ export interface CustomRowAction {
   valueOf: (row: any) => string;
   /** Hover text of a row's button. */
   tooltip: (row: any, value: string, active: boolean) => string;
+  /** Button text when off and when on; default 'Show' / 'On map'. */
+  labels?: [string, string];
 }
 
 @Component({
@@ -84,6 +86,17 @@ export class FilterableTableComponent implements OnInit, OnChanges {
   @Input() customActive: { id: string; value: string } | null = null;
   /** A custom button was clicked; `active` = the new state (false = it was clicked again to switch it off). */
   @Output() customAction = new EventEmitter<{ id: string; value: string; active: boolean }>();
+  /** Optional per-cell look and hover text of the data columns (e.g. Group Contrast tints a z-score by its sign). The
+   * class names a parent can return are defined in this component's stylesheet: cell-neg, cell-pos, cell-muted. */
+  @Input() cellClass?: (col: string, row: any) => string;
+  @Input() cellTooltip?: (col: string, row: any) => string;
+  /** Columns of whole counts, shown without decimals (e.g. "3" rather than "3.000"). */
+  @Input() countColumns: string[] = [];
+
+  cellText(col: string, value: any): string {
+    return this.countColumns.includes(col) && typeof value === 'number' && Number.isInteger(value)
+      ? String(value) : this.displayNumeric(value);
+  }
 
   isCustomActive(a: CustomRowAction, row: any): boolean {
     const v = a.valueOf(row);
@@ -107,6 +120,8 @@ export class FilterableTableComponent implements OnInit, OnChanges {
   @Output() geneSelected = new EventEmitter<{ gene: string; action: string }>();
   @Output() geneSelectedCompare = new EventEmitter<{ gene: string; action: string }>();
   @Output() loadingChange = new EventEmitter<{ loading: boolean; isCompare: boolean }>();
+  /** A Show of this table reached the map: the column and the row id(s) it shows (ChromVAR: comma-separated motifs when summed). */
+  @Output() itemShown = new EventEmitter<{ column: string; index: string }>();
   constructor(
     private http: HttpClient,
     private sessionService: SessionService,
@@ -505,6 +520,7 @@ export class FilterableTableComponent implements OnInit, OnChanges {
           this.geneSymbols.noteCanonical(index, readCanonicalHeader(response.headers));
 
           this.writeCellValues(data);
+          this.itemShown.emit({ column: columnName, index });
 
           if (isGeneExpression) {
             console.log(`[Backend] Loaded adata[:, ${index}].X`);

@@ -54,31 +54,36 @@
 }
 
 .lang-switch {
+  // the shared segmented-toggle look (styles.scss, mat-button-toggle-group)
   display: inline-flex;
-  background: rgba(255, 255, 255, 0.7);
-  border-radius: 20px;
-  padding: 2px;
-  border: 1px solid #cbd5e1;
+  background: var(--swarm-bg-card);
+  border-radius: 8px;
+  border: 1px solid var(--swarm-border);
+  box-shadow: 0 4px 10px rgba(11, 116, 193, 0.12);
+  overflow: hidden;
 
   .lang-btn {
     border: none;
     background: transparent;
-    padding: 4px 10px;
-    font-size: 0.8rem;
+    height: 30px;
+    padding: 0 12px;
+    font-size: 0.9rem;
     font-weight: 600;
-    color: var(--swarm-muted);
-    border-radius: 16px;
+    color: var(--swarm-text);
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: background-color 0.15s ease;
+
+    & + .lang-btn {
+      border-left: 1px solid var(--swarm-border);
+    }
 
     &.active {
-      background: #e65100;
+      background: var(--swarm-primary);
       color: #ffffff;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
     }
 
     &:hover:not(.active) {
-      color: var(--swarm-text);
+      background: var(--swarm-bg-hover);
     }
   }
 }
@@ -267,10 +272,6 @@
   }
 
   .close-action-btn {
-    background-color: #e65100 !important;
-    color: #ffffff !important;
-    font-weight: 600;
-    border-radius: 6px;
-    padding: 0.4rem 1.5rem;
+    padding: 0 1.5rem;
   }
 }

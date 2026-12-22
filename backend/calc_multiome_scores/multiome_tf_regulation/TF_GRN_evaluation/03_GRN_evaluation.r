@@ -250,7 +250,7 @@ export_graph_json <- function(object, outpath, analysis_name) {
 # --global_analysis_out_path tmp/global_motif_analysis.rds \
 # --cluster Fibroblast \
 # --ident cell_type \
-# --jobdir_dir /nfs/home/students/m.back/swarm/backend/uploads/job_1776009725832_mopitas_hvg_ctg_mygenes_celltg/junkDNA420 \
+# --jobdir_dir /path/to/SWARM/backend/uploads/job_1776009725832_mopitas_hvg_ctg_mygenes_celltg/junkDNA420 \
 # --initial_upload FALSE \
 
 option_list <- list(
@@ -270,7 +270,7 @@ option_list <- list(
               help = "Base job directory for output organization"),
   make_option(c("--initial_upload"), type = "logical", default = TRUE,
               help = "Whether this is initial upload (TRUE) or on-demand (FALSE)"),
-  make_option(c("--gene_name_2_gene_id_path"), type = "character", default = "/nfs/data3/mopitas/mapra/TFnets/genename2EID.csv",
+  make_option(c("--gene_name_2_gene_id_path"), type = "character", default = "/path/to/swarm_data/mapra/TFnets/genename2EID.csv",
               help = "Path to CSV file mapping gene names to gene IDs"),
   make_option(c("--frag_path"), type = "character", default = "~/swarm/backend/data/cell_atlas/HCAHeartST11350194_HCAHeartST11445771_atac_fragments.tsv.gz",
               help = "Path to fragments file for peak-gene linking (optional)")

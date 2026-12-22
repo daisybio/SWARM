@@ -21,7 +21,9 @@ import scanpy as sc
 import uvicorn
 import geojson_cache
 import spatial_correlation
+import edge_evidence
 import group_contrast
+import spatial_gradient
 import pipeline_upload
 
 # merit
@@ -1125,12 +1127,49 @@ def _load_json_cached(path: str) -> Any:
     return payload
 
 
+# Pipeline keys that mean the same thing as a tool obsm name but were written under an older
+# name. bin/merge_outputs.py used to prefix every product of the LIANA bivariate step with
+# "cell_comp_tf_activity_", including the ULM TF-activity tables, which are a separate product
+# of that step rather than part of the composition-vs-TF similarity. The pipeline now writes the
+# unprefixed names; datasets produced before that keep the old ones, and are read through here
+# instead of being rewritten.
+_SWARM_OBSM_LEGACY_ALIASES: Dict[str, tuple] = {
+    "tf_activity_score_ulm": ("cell_comp_tf_activity_score_ulm",),
+    "tf_activity_padj_ulm": ("cell_comp_tf_activity_padj_ulm",),
+}
+
+
 def _swarm_obsm_table(info: Dict[str, Any], table: str, adata: sc.AnnData) -> str:
     """Map a tool obsm name to the pipeline's obsm key when the tool name is missing."""
     if table in adata.obsm:
         return table
     mapped = info.get("keys", {}).get("obsm", {}).get(table)
-    return mapped if mapped and mapped in adata.obsm else table
+    if mapped and mapped in adata.obsm:
+        return mapped
+    for legacy in _SWARM_OBSM_LEGACY_ALIASES.get(table, ()):
+        if legacy in adata.obsm:
+            return legacy
+    return table
+
+
+def _autocorr_uns_key(adata, name: str, stat: str, configured: Optional[str]) -> Optional[str]:
+    """The uns key holding `name`'s Moran/Geary table.
+
+    These are written as "<dataset>_<table>_<stat>", so the dataset prefix is not known here, and
+    the table may still carry a legacy name (see _SWARM_OBSM_LEGACY_ALIASES). Try the configured
+    key, then the bare convention, then a suffix match over the canonical and legacy names.
+    """
+    if configured and configured in adata.uns:
+        return configured
+    candidates = (name,) + _SWARM_OBSM_LEGACY_ALIASES.get(name, ())
+    suffixes = tuple(f"{cand}_{stat}" for cand in candidates)
+    for key in suffixes:
+        if key in adata.uns:
+            return key
+    for key in adata.uns.keys():
+        if str(key).endswith(suffixes):
+            return str(key)
+    return None
 
 
 def _load_subnets_parquet_cached(path: str, network: str):
@@ -1433,6 +1472,48 @@ async def on_demand_grn_evaluation(
     except Exception as e:
         print(f"✗ Error in on_demand_grn_evaluation: {e}")
         traceback.print_exc()
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/edge_evidence/{dataset_id}/tfs", dependencies=[Depends(cookie)])
+async def list_edge_evidence_tfs(
+    dataset_id: str,
+    session_data: "SessionData" = Depends(verifier),
+):
+    """TFs for the edge evidence table: regulators of the RNA network and TFs with evaluated edges."""
+    dataset_dict = _resolve_dataset_dict(session_data, dataset_id)
+    adata_path = dataset_dict.get("adata_path")
+    if not adata_path:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    job_dir = Path(adata_path).resolve().parent
+    try:
+        return await asyncio.to_thread(edge_evidence.evidence_tf_options, None, job_dir, dataset_dict)
+    except Exception as e:
+        print(f"Error listing edge evidence TFs: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/edge_evidence/{dataset_id}", dependencies=[Depends(cookie)])
+async def get_edge_evidence(
+    dataset_id: str,
+    tf: str,
+    run: Optional[str] = None,
+    session_data: "SessionData" = Depends(verifier),
+):
+    """Per-edge evidence for one TF: RNA network weight, TF-target spatial correlation and, when the
+    dataset has a GRN evaluation, the ATAC layers behind the edge grade (edge_evidence.py)."""
+    dataset_dict = _resolve_dataset_dict(session_data, dataset_id)
+    adata_path = dataset_dict.get("adata_path")
+    if not adata_path:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    job_dir = Path(adata_path).resolve().parent
+    try:
+        adata = _load_adata_cached(adata_path)
+        return await asyncio.to_thread(edge_evidence.build_edge_evidence, adata, job_dir, dataset_dict, tf.strip(), run or None)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"Error building edge evidence: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -2432,8 +2513,8 @@ async def get_autocorrelation(
     adata = _load_adata_cached(_resolve_adata_path(session_data, dataset_id))
     features: Dict[str, Dict[str, Optional[float]]] = {}
     for stat, column in (("moranI", "I"), ("gearyC", "C")):
-        uns_key = uns_keys.get(stat)
-        if not uns_key or uns_key not in adata.uns:
+        uns_key = _autocorr_uns_key(adata, name, stat, uns_keys.get(stat))
+        if not uns_key:
             continue
         table = adata.uns[uns_key]
         table = table if isinstance(table, pd.DataFrame) else pd.DataFrame(table)
@@ -3163,6 +3244,16 @@ async def get_spatial_correlation_matrix(
     return JSONResponse(content=result)
 
 
+def _section_info(session_data: SessionData, dataset_id: str) -> Optional[Dict[str, Any]]:
+    """{"sample", "st_stage"} of a swarm_nextflow result, None for other datasets (from its config)."""
+    try:
+        dataset_dict = _resolve_dataset_dict(session_data, dataset_id)
+    except HTTPException:
+        return None
+    swarm = (dataset_dict.get("metadata") or {}).get("swarm") or {}
+    return {"sample": swarm.get("sample"), "st_stage": swarm.get("st_stage")} if swarm.get("sample") else None
+
+
 @app.get("/api/datasets/{dataset_id}/spatial_correlation_pair", dependencies=[Depends(cookie)])
 async def get_spatial_correlation_pair(
     dataset_id: str,
@@ -3203,10 +3294,15 @@ async def get_spatial_correlation_pair(
 
         adata_b = adata if adata_path_b == adata_path else _load_adata_cached(adata_path_b)
 
+    section_a = section_b = None
+    if adata_b is not adata:
+        section_a = _section_info(session_data, dataset_id)
+        section_b = _section_info(session_data, dataset_id_b)
+
     try:
         result = await asyncio.to_thread(
             spatial_correlation.get_pair_scatter_data, adata, feature_id_a, feature_id_b, adata_b, adjust_composition,
-            adjust_depth
+            adjust_depth, section_a, section_b
         )
         return JSONResponse(content=result)
     except spatial_correlation.CorrelationError as err:
@@ -3260,6 +3356,150 @@ async def get_group_contrast(
             spatial_correlation.CorrelationError("contrast_failed", f"Could not compute the contrast: {e}", 500)
         )
     return JSONResponse(content=result)
+
+
+@app.get("/api/datasets/{dataset_id}/group_contrast_values", dependencies=[Depends(cookie)])
+async def get_group_contrast_values(
+    dataset_id: str,
+    group_col: str,
+    group1: str,
+    group2: str,
+    feature_id: List[str] = Query(...),
+    session_data: SessionData = Depends(verifier),
+):
+    """Raw values of some features (repeat feature_id) in the two groups of a contrast (Group Contrast distribution plot)."""
+    adata = _contrast_adata(session_data, dataset_id)
+    try:
+        result = await asyncio.to_thread(group_contrast.group_values, adata, group_col, group1, group2, feature_id)
+    except spatial_correlation.CorrelationError as err:
+        return _correlation_error_response(err)
+    except Exception as e:
+        print(f"[group_contrast_values] {type(e).__name__}: {e}")
+        return _correlation_error_response(
+            spatial_correlation.CorrelationError("contrast_failed", f"Could not read the feature values: {e}", 500)
+        )
+    return JSONResponse(content=result)
+
+
+class ContrastSection(PydanticBaseModel):
+    dataset_id: str
+    group_col: str
+    group1: str
+    group2: str
+
+
+class CrossSectionContrastRequest(PydanticBaseModel):
+    category: str
+    sections: List[ContrastSection]
+    adjust_composition: bool = False
+    adjust_depth: bool = False
+    n_surrogates: int = group_contrast.DEFAULT_SURROGATES
+
+
+@app.post("/api/group_contrast_sections", dependencies=[Depends(cookie)])
+async def post_group_contrast_sections(req: CrossSectionContrastRequest, session_data: SessionData = Depends(verifier)):
+    """The Group Contrast of several sections (each with its own grouping and group labels), lined up by feature:
+    per-section results and how many sections agree in direction (group_contrast.compute_cross_section_contrast)."""
+    if not 200 <= req.n_surrogates <= 10000:
+        raise HTTPException(status_code=422, detail="n_surrogates must be between 200 and 10000")
+    sections = []
+    for sec in req.sections[: group_contrast.MAX_SECTIONS + 1]:
+        adata = _contrast_adata(session_data, sec.dataset_id)          # 404 / 403 for datasets the user cannot see
+        alias = _resolve_dataset_dict(session_data, sec.dataset_id).get("alias") or sec.dataset_id
+        sections.append({
+            "label": alias, "dataset_id": sec.dataset_id, "adata": adata, "group_col": sec.group_col,
+            "group1": sec.group1, "group2": sec.group2, "section_info": _section_info(session_data, sec.dataset_id),
+        })
+    try:
+        result = await asyncio.to_thread(
+            group_contrast.compute_cross_section_contrast, sections, req.category,
+            req.adjust_composition, req.adjust_depth, req.n_surrogates)
+    except spatial_correlation.CorrelationError as err:
+        return _correlation_error_response(err)
+    except Exception as e:
+        print(f"[group_contrast_sections] {type(e).__name__}: {e}")
+        return _correlation_error_response(
+            spatial_correlation.CorrelationError("contrast_failed", f"Could not compute the contrast: {e}", 500)
+        )
+    return JSONResponse(content=result)
+
+
+def _gradient_spec(
+    group_col: Optional[str] = None,
+    region_level: List[str] = Query(default=[]),
+    region_feature: Optional[str] = None,
+    region_top: float = Query(default=10.0, ge=1, le=50),
+    tested: str = "outside",
+    tested_level: List[str] = Query(default=[]),
+) -> spatial_gradient.RegionSpec:
+    """The reference region and the tested spots, shared by the Spatial Gradient routes (repeat region_level / tested_level
+    for several classes; region_feature = the spots with the highest region_top % of that score, or the spots with value 1
+    if it is a 0/1 attribute column)."""
+    return spatial_gradient.RegionSpec(group_col, tuple(region_level), region_feature, region_top, tested, tuple(tested_level))
+
+
+async def _gradient_response(name: str, fn, *args) -> JSONResponse:
+    try:
+        return JSONResponse(content=await asyncio.to_thread(fn, *args))
+    except spatial_correlation.CorrelationError as err:
+        return _correlation_error_response(err)
+    except Exception as e:
+        print(f"[{name}] {type(e).__name__}: {e}")
+        return _correlation_error_response(
+            spatial_correlation.CorrelationError("gradient_failed", f"Could not compute the gradient: {e}", 500)
+        )
+
+
+@app.get("/api/datasets/{dataset_id}/spatial_gradient_options", dependencies=[Depends(cookie)])
+async def get_spatial_gradient_options(dataset_id: str, session_data: SessionData = Depends(verifier)):
+    """Groupings, score layers, adjustments and methods (with their labels, columns and caveats) for the Spatial Gradient panel."""
+    adata = _contrast_adata(session_data, dataset_id)
+    options = await asyncio.to_thread(spatial_gradient.gradient_options, adata)
+    options["st_stage"] = (_section_info(session_data, dataset_id) or {}).get("st_stage")
+    return JSONResponse(content=options)
+
+
+@app.get("/api/datasets/{dataset_id}/spatial_gradient", dependencies=[Depends(cookie)])
+async def get_spatial_gradient(
+    dataset_id: str,
+    category: str,
+    spec: spatial_gradient.RegionSpec = Depends(_gradient_spec),
+    method: Optional[str] = None,
+    draws: Optional[int] = Query(default=None, ge=100, le=10000),
+    adjust_composition: bool = Query(default=False),
+    adjust_depth: bool = Query(default=False),
+    session_data: SessionData = Depends(verifier),
+):
+    """Every feature of one score layer against the distance to a reference region (spatial_gradient.compute_gradient)."""
+    adata = _contrast_adata(session_data, dataset_id)
+    return await _gradient_response("spatial_gradient", spatial_gradient.compute_gradient, adata, spec, category, method,
+                                    draws, adjust_composition, adjust_depth)
+
+
+@app.get("/api/datasets/{dataset_id}/spatial_gradient_profiles", dependencies=[Depends(cookie)])
+async def get_spatial_gradient_profiles(
+    dataset_id: str,
+    feature_id: List[str] = Query(...),
+    spec: spatial_gradient.RegionSpec = Depends(_gradient_spec),
+    method: Optional[str] = None,
+    draws: Optional[int] = Query(default=None, ge=100, le=10000),
+    session_data: SessionData = Depends(verifier),
+):
+    """Binned distance profiles of some features (repeat feature_id) with the range of the method's reference maps."""
+    adata = _contrast_adata(session_data, dataset_id)
+    return await _gradient_response("spatial_gradient_profiles", spatial_gradient.gradient_profiles, adata, spec, feature_id,
+                                    method, draws)
+
+
+@app.get("/api/datasets/{dataset_id}/spatial_gradient_region", dependencies=[Depends(cookie)])
+async def get_spatial_gradient_region(
+    dataset_id: str,
+    spec: spatial_gradient.RegionSpec = Depends(_gradient_spec),
+    session_data: SessionData = Depends(verifier),
+):
+    """The reference region, the tested spots and their distances (distance map of the Spatial Gradient panel)."""
+    adata = _contrast_adata(session_data, dataset_id)
+    return await _gradient_response("spatial_gradient_region", spatial_gradient.gradient_region, adata, spec)
 
 
 if __name__ == "__main__":

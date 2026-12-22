@@ -1,5 +1,5 @@
 <div class="chromvar-correlation-panel">
-  <div class="selected-gene-info">
+  <div class="selected-gene-info" *ngIf="showSelectionBox">
     <strong>Current selection</strong><br>
     Score: {{ showMoranI ? "ChromVAR Moran's I" : "ChromVAR Geary's C" }}
     <button mat-icon-button type="button" class="hx-info-btn" id="chromvar-mass-info-button"
@@ -8,8 +8,7 @@
       <mat-icon>info_outline</mat-icon>
     </button>
   </div>
-  <div class="moran-geary-toggle"
-    style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e0e0e0; display: flex; justify-content: center; align-items: center; gap: 8px;">
+  <div class="moran-geary-toggle" [class.with-box]="showSelectionBox">
     <mat-button-toggle-group [value]="showMoranI ? 'moranI' : 'gearyC'"
       (change)="showMoranI = $event.value === 'moranI'">
       <mat-button-toggle value="moranI">Moran's I</mat-button-toggle>
@@ -34,7 +33,8 @@
       [updateColumn]="'chromvar_total_sum'" [datasetId]="datasetId" [isCompare]="isCompare"
       [showIndexColumn]="false" [filters]="sharedFilters" [sortState]="sharedSortState"
       [resetStateOnDataChange]="false"
-      (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
+      (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()"
+      (itemShown)="motifShown.emit($event.index)">
     </app-table>
   </ng-container>
 
@@ -50,7 +50,8 @@
       [updateColumn]="'chromvar_total_sum'" [datasetId]="datasetId" [isCompare]="isCompare"
       [showIndexColumn]="false" [filters]="sharedFilters" [sortState]="sharedSortState"
       [resetStateOnDataChange]="false"
-      (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
+      (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()"
+      (itemShown)="motifShown.emit($event.index)">
     </app-table>
   </ng-template>
 </div>

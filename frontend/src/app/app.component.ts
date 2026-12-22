@@ -15,11 +15,13 @@ import Shepherd from 'shepherd.js';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDialogModule } from '@angular/material/dialog';
 import { PrivacyDialogComponent } from './privacy-dialog/privacy-dialog.component';
+import { ConsentBannerComponent } from './consent-banner/consent-banner.component';
 
 @Component({
   selector: 'app-root',
   standalone: true,
   imports: [
+    ConsentBannerComponent,
     CommonModule,
     PipelineUploadComponent,
     DownloadMenuComponent,
@@ -175,6 +177,8 @@ export class AppComponent implements OnInit, OnDestroy {
       ]
     });
 
+    // Upload results is postponed (button commented out in app.component.html)
+    /*
     tour.addStep({
       id: 'upload-data-btn',
       text:
@@ -193,12 +197,13 @@ export class AppComponent implements OnInit, OnDestroy {
         { text: 'Close', action: tour.complete }
       ]
     });
+    */
 
 
     tour.addStep({
       id: 'selectViews',
       text:
-        'To explore the different parts of your analysis, there are several different <b>modes</b> available.<br>Use the <b>tabs</b> to switch between modes such as <b>gene expression</b>, <b>regulatory scores</b>, <b>LIANA+ scores</b>, <b>DGEA</b>, and <b>Multiome</b> specific modes.<br>Each mode provides unique insights into the regulatory landscape of your data.',
+        'To explore the different parts of your analysis, there are several different <b>modes</b> available.<br>Use the <b>tabs</b> to switch between modes such as <b>gene expression</b>, <b>regulatory activity</b> (TF and ceRNA), <b>cell–cell communication</b>, <b>DGEA</b>, and <b>Multiome</b> specific modes.<br>Each mode provides unique insights into the regulatory landscape of your data.',
       attachTo: { element: '.metadata-tables', on: 'left' },
       buttons: [
         { text: 'Back', action: tour.back },

@@ -1,5 +1,5 @@
 /** Friendly names of the spot groupings (obs columns) offered in the "Group by" selectors of the
- * DGEA and Differential Motif Activity panels. Unknown columns fall back to the raw column name. */
+ * DGEA and Differential Motif Activity (Motif Activity tab, By Group) panels. Unknown columns fall back to the raw column name. */
 export const GROUPING_LABELS: { [col: string]: string } = {
   tangram_ct: 'Cell type (Tangram mapping)',
   // The pipeline names the reference's coarse annotation 'annotation_coarse'; in the spot data the same label

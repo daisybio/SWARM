@@ -3,7 +3,7 @@
 """
 On-demand spatial correlation engine for SWARM.
 Extracts per-cell continuous score matrices across regulatory and multiomic layers:
-- TF Activity (AUCell / Decoupler / DoRothEA)
+- TF Activity (AUCell / GSVA / ssGSEA / VIPER, decoupleR ULM)
 - chromVAR Motif Deviations / z-scores
 - Pathway Activity (PROGENy / PROSITY)
 - Filtered continuous numeric obs attributes (excluding spatial coordinates, IDs, and constant metadata)
@@ -155,7 +155,7 @@ class CorrelationError(Exception):
 
     Codes: gene_not_found, gene_ambiguous (409), feature_table_not_found, feature_column_not_found,
     feature_not_found (all 404); feature_not_numeric, feature_constant, feature_all_missing,
-    too_few_observations, no_shared_cells (all 422)."""
+    too_few_observations, no_shared_cells, different_sections (all 422)."""
 
     def __init__(self, code: str, message: str, status: int = 422, **details: Any):
         super().__init__(message)
@@ -218,7 +218,8 @@ _TABLE_LABELS: Dict[str, Tuple[str, str, str]] = {
     "aucell_scores_genie3": ("tf_activity", "TF-GRN AUCell", "TF"),
     "aucell_scores": ("tf_activity", "TF-GRN AUCell", "TF"),
     "tf_activity": ("tf_activity", "TF-GRN AUCell", "TF"),
-    "dorothea": ("tf_activity", "TF-GRN AUCell", "TF"),
+    # Legacy table name; not AUCell (DoRothEA regulons are scored with a decoupleR method)
+    "dorothea": ("dorothea", "TF activity (DoRothEA)", "TF DoRothEA"),
     "tf_auc": ("tf_activity", "TF-GRN AUCell", "TF"),
     "viper_scores_genie3": ("viper_scores_genie3", "TF-GRN VIPER", "VIPER"),
     "spongeffects_ssGSEA_scores_genie3": ("spongeffects_ssGSEA_scores_genie3", "TF-GRN ssGSEA", "ssGSEA"),
@@ -237,6 +238,8 @@ _TABLE_LABELS: Dict[str, Tuple[str, str, str]] = {
     "progeny": ("pathway", "Pathway (PROGENy)", "Pathway"),
     "pathway_scores": ("pathway", "Pathway (PROGENy)", "Pathway"),
     "pathway_activity_padj_mlm": ("pathway_activity_padj_mlm", "Pathway adj. p-value", "Pathway padj"),
+    "tf_activity_score_ulm": ("tf_activity_score_ulm", "TF activity (ULM)", "TF ULM"),
+    "tf_activity_padj_ulm": ("tf_activity_padj_ulm", "TF activity adj. p-value (ULM)", "TF ULM padj"),
     "cell_comp_tf_activity_score_ulm": ("cell_comp_tf_activity_score_ulm", "TF activity (ULM)", "TF ULM"),
     "cell_comp_tf_activity_padj_ulm": ("cell_comp_tf_activity_padj_ulm", "TF activity adj. p-value (ULM)", "TF ULM padj"),
     "cell_comp_tf_activity_cosine_similarity": ("cell_comp_tf_activity_cosine_similarity", "Cell type - TF similarity", "Cell type-TF"),
@@ -250,7 +253,7 @@ _TABLE_LABELS: Dict[str, Tuple[str, str, str]] = {
 _CATEGORY_ORDER = [
     "obs_metadata", "gene_expression", "tangram_ct_pred", "pathway", "tf_activity",
     "viper_scores_genie3", "spongeffects_ssGSEA_scores_genie3", "spongeffects_GSVA_scores_genie3",
-    "cell_comp_tf_activity_score_ulm", "chromvar", "ligand_receptor_nmf_factors",
+    "tf_activity_score_ulm", "cell_comp_tf_activity_score_ulm", "chromvar", "ligand_receptor_nmf_factors",
     "ligand_receptor_cosine_similarity", "cell_comp_tf_activity_cosine_similarity",
 ]
 
@@ -260,7 +263,7 @@ _NON_DEFAULT_MARKERS = ("padj", "p_value", "pvalue")
 # TF scores of the same regulon computed by different methods are not independent of each other.
 _TF_SCORE_CATEGORIES = {
     "tf_activity", "viper_scores_genie3", "spongeffects_ssGSEA_scores_genie3",
-    "spongeffects_GSVA_scores_genie3", "cell_comp_tf_activity_score_ulm",
+    "spongeffects_GSVA_scores_genie3", "cell_comp_tf_activity_score_ulm", "tf_activity_score_ulm",
 }
 
 DEFAULT_PER_CATEGORY = 25
@@ -1237,6 +1240,81 @@ def extract_obsm_vector_present(adata: sc.AnnData, obsm_key: str, col_identifier
 # Pearson needs at least 3 points; fewer is not a correlation
 MIN_OBSERVATIONS = 3
 
+# Two datasets are paired spot by spot only when both are views of one section: the measured ST data
+# and its Tangram projection, which keeps the measured spots with their coordinates (swarm_nextflow
+# tangram_mapping.py). A Visium barcode is a position on the capture array and every capture area uses
+# the same barcodes, so different sections share hundreds of barcodes that cover unrelated tissue.
+# Share of the shared barcodes that must sit at the same position in both datasets
+SAME_SECTION_MIN_MATCH = 0.99
+SAME_SECTION_HINT = (
+    "Spots are only paired between two views of the same section (measured and Tangram-mapped data of "
+    "one sample); different sections share barcodes without sharing tissue."
+)
+
+
+def check_same_section(
+    adata_a: sc.AnnData,
+    adata_b: sc.AnnData,
+    idx_a: np.ndarray,
+    idx_b: np.ndarray,
+    section_a: Optional[Dict[str, Any]] = None,
+    section_b: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Decides whether two datasets are views of the same section, so that their spots can be paired by
+    barcode, and raises CorrelationError("different_sections") if not. idx_a / idx_b index the shared
+    barcodes in each dataset.
+
+    section_a / section_b: {"sample", "st_stage"} from a swarm_nextflow result's config, None for
+    other datasets. Both tests must pass:
+    1. Sample: if both datasets name a pipeline sample, it is the same one.
+    2. Position: at least SAME_SECTION_MIN_MATCH of the shared barcodes have the same coordinates in
+       both datasets. Different sections put a shared barcode at different positions (the BRCA
+       patients by about 400 px).
+    Returns {"kind", "n_shared", "sample", "stages"}; kind is "mapped_vs_measured" when the stages
+    say so, otherwise "same_section".
+    """
+    section_a, section_b = section_a or {}, section_b or {}
+    sample_a, sample_b = section_a.get("sample"), section_b.get("sample")
+    if sample_a and sample_b and sample_a != sample_b:
+        raise CorrelationError(
+            "different_sections",
+            f"The main dataset is sample '{sample_a}' and the compare dataset is sample '{sample_b}'. "
+            + SAME_SECTION_HINT,
+            422, sample_a=sample_a, sample_b=sample_b,
+        )
+
+    n_shared = len(idx_a)
+    key = next((k for k in ("spatial", "spatial_grid") if k in adata_a.obsm and k in adata_b.obsm), None)
+    if key is None:
+        raise CorrelationError(
+            "different_sections",
+            "The two datasets cannot be checked for coming from the same section: at least one has no "
+            "spot coordinates. " + SAME_SECTION_HINT,
+            422, n_shared=int(n_shared),
+        )
+    coords_a = np.asarray(adata_a.obsm[key], dtype=float)[idx_a, :2]
+    coords_b = np.asarray(adata_b.obsm[key], dtype=float)[idx_b, :2]
+    # Same position up to float32 rounding, relative to the extent of the section
+    extent = float(np.nanmax(np.ptp(np.vstack([coords_a, coords_b]), axis=0))) if n_shared else 0.0
+    same_position = np.all(np.abs(coords_a - coords_b) <= 1e-6 * max(extent, 1.0), axis=1)
+    n_same = int(same_position.sum())
+    if n_same < SAME_SECTION_MIN_MATCH * n_shared:
+        raise CorrelationError(
+            "different_sections",
+            f"The two datasets share {n_shared} barcodes, but only {n_same} of them are at the same position "
+            "in both, so they are different sections. " + SAME_SECTION_HINT,
+            422, n_shared=int(n_shared), n_same_position=n_same,
+        )
+
+    stages = {section_a.get("st_stage"), section_b.get("st_stage")}
+    return {
+        "kind": "mapped_vs_measured" if stages == {"mapped", "dissociated"} else "same_section",
+        "n_shared": int(n_shared),
+        "sample": sample_a or sample_b,
+        "stages": [section_a.get("st_stage"), section_b.get("st_stage")],
+    }
+
 
 def _canonical_name(feat: Dict[str, Any]) -> str:
     name = feat["name"]
@@ -1260,6 +1338,8 @@ def get_pair_scatter_data(
     adata_b: Optional[sc.AnnData] = None,
     adjust_composition: bool = False,
     adjust_depth: bool = False,
+    section_a: Optional[Dict[str, Any]] = None,
+    section_b: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Computes cell-by-cell scatterplot vectors and regression stats for a selected pair of features.
@@ -1275,11 +1355,10 @@ def get_pair_scatter_data(
     `adata_b` is the compare-view dataset when the Live Correlation drawer's two features come from
     different datasets (e.g. main map vs. compare map showing separate builtin/uploaded datasets).
     Defaults to `adata` itself when the pair is two properties of the same dataset. Cross-dataset
-    pairs are only comparable where the two datasets actually share cells/spots (e.g. a Tangram
-    -mapped object and its real-spatial counterpart for the same tissue, which keep the same
-    obs_names) -- resolving feature_id_b against a wholly different adata_b without this would
-    silently produce an all-zero vector via resolve_feature_or_dynamic's final fallback, since the
-    feature would never be found there.
+    pairs are only comparable where the two datasets are views of the same section (a Tangram
+    -mapped object and its measured counterpart, which keep the same obs_names and coordinates):
+    check_same_section tests this with the shared barcodes, their coordinates and, for pipeline
+    results, section_a / section_b ({"sample", "st_stage"} from the datasets' configs).
     """
     adata_b = adata if adata_b is None else adata_b
     same_dataset = adata_b is adata
@@ -1299,6 +1378,7 @@ def get_pair_scatter_data(
         vec_a, vec_b = vec_a_full, vec_b_full
         spatial_coords = adata.obsm.get('spatial')
         cluster_source, cluster_idx = adata, idx_a
+        pairing = {"kind": "same_dataset", "n_shared": int(len(common_ids))}
     else:
         names_a = pd.Index(adata.obs_names)
         names_b = pd.Index(adata_b.obs_names)
@@ -1313,6 +1393,7 @@ def get_pair_scatter_data(
             )
         idx_a = names_a.get_indexer(common_ids)
         idx_b = names_b.get_indexer(common_ids)
+        pairing = check_same_section(adata, adata_b, idx_a, idx_b, section_a, section_b)
         vec_a, vec_b = vec_a_full[idx_a], vec_b_full[idx_b]
         spatial_coords = adata.obsm['spatial'][idx_a] if 'spatial' in adata.obsm else None
         cluster_source, cluster_idx = adata, idx_a
@@ -1450,5 +1531,7 @@ def get_pair_scatter_data(
             "n_covariates": int(n_covariates),
         },
         "points": points,
-        "bivariate_coords": bivariate_coords
+        "bivariate_coords": bivariate_coords,
+        # How the two features' spots were paired (check_same_section)
+        "pairing": pairing,
     }

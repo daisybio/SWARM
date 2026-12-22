@@ -76,8 +76,8 @@
       <div class="inventory-section" *ngFor="let group of getFileGroups(); trackBy: trackByIndex">
         <h3>{{ group.group }}</h3>
         <ul class="status-list">
-          <li *ngFor="let file of group.files" class="status-row"
-            [class.is-present]="file.path" [class.is-absent]="!file.path">
+          <li *ngFor="let file of group.files" class="status-row" [class.is-present]="file.path"
+            [class.is-absent]="!file.path">
             <mat-icon class="status-icon">{{ file.path ? 'check_circle' : 'remove_circle_outline' }}</mat-icon>
             <span class="status-name">
               <span class="status-label">{{ file.name }}</span>
@@ -110,13 +110,12 @@
       <div class="inventory-section inventory-spec" *ngFor="let group of getGeoJsonSpec(); trackBy: trackByIndex">
         <h3>GeoJSON &mdash; {{ group.group }}</h3>
         <ul class="status-list">
-          <li *ngFor="let entry of group.entries" class="status-row"
-            [class.is-present]="entry.present === true" [class.is-absent]="entry.present === false"
-            [class.is-spec]="entry.present === null">
+          <li *ngFor="let entry of group.entries" class="status-row" [class.is-present]="entry.present === true"
+            [class.is-absent]="entry.present === false" [class.is-spec]="entry.present === null">
             <mat-icon class="status-icon">{{
               entry.present === true ? 'check_circle' :
               entry.present === false ? 'remove_circle_outline' : 'data_object'
-            }}</mat-icon>
+              }}</mat-icon>
             <span class="status-name">
               <code class="status-key">{{ entry.key }}</code>
               <span class="req-chip" [ngClass]="'req-' + entry.requirement">{{ entry.requirement }}</span>
@@ -131,7 +130,8 @@
       <div class="inventory-section">
         <h3>Differential motif activity results</h3>
         <ul class="status-list" *ngIf="getDifferentialMotifActivityFiles().length > 0; else noDiffMotif">
-          <li *ngFor="let file of getDifferentialMotifActivityFiles(); trackBy: trackByIndex" class="status-row is-present">
+          <li *ngFor="let file of getDifferentialMotifActivityFiles(); trackBy: trackByIndex"
+            class="status-row is-present">
             <mat-icon class="status-icon">check_circle</mat-icon>
             <span class="status-name">{{ file.comparison }}</span>
             <a class="link-btn" [href]="getDownloadLink(file.path)" target="_blank" rel="noopener">Download</a>
@@ -160,377 +160,473 @@
 
   <!-- Help Section -->
   <section *ngIf="!selectedDataset" class="card info-hint">
-    <p>Select a dataset from the visualization view to see its details here.</p>
+    <p>Load a dataset in the map view to see its details here.</p>
   </section>
 
-  <h2>Overview</h2>
-  <div class="overview-container">
-    <div class="overview-box">
-      <img src="assets/info/upload-flow.png" alt="Upload Workflow" class="overview-img" />
-    </div>
-    <div class="overview-box">
-      <img src="assets/info/overview.png" alt="Overview" class="overview-img" />
-    </div>
-  </div>
-  <br>
-
-  <section class="card">
-    <h2>Format Requirements</h2>
+  <!-- Always visible: what SWARM is and how to start. Everything below is folded. -->
+  <section class="card intro">
+    <h2>About SWARM</h2>
     <p>
-      The web-tool is working with the <code>anndata</code>-format. This is a tutorial on how counts and scores should
-      be saved.
+      SWARM shows a spatial transcriptomics dataset as a map of spots or cells and puts the scores the SWARM pipeline
+      computed for it next to the map: gene expression, pathway and transcription factor (TF) activity, ceRNA modules,
+      cell–cell communication, spatial statistics and, for multiome datasets, chromatin accessibility and motif activity.
     </p>
-
-    <h3>Counts</h3>
-    <ul>
-      <li><strong>Counts</strong>
-        <ul>
-          <li>Stored in <code>anndata.X</code></li>
-        </ul>
-      </li>
-    </ul>
-
-    <h3>Observations (per Spot)</h3>
-    <ul>
-      <li>Stored in <code>anndata.obs</code> (all observation columns will be shown, so make sure to clean your anndata
-        before upload).</li>
-    </ul>
-
-    <h3> Genes (var) </h3>
-    <ul>
-      <li>Stored in <code>anndata.var</code> (all gene columns will be shown, so make sure to clean your anndata before
-        upload).</li>
-      <li> <b>Gene Symbols only</b></li>
-    </ul>
-
-
-    <h3>Spatial autocorrelation scores</h3>
-    <ul>
-      <li><strong>Moran's I</strong>: stored in <code>anndata.uns["moranI"]</code> as DataFrame with columns:
-        <ul>
-          <li><code>I</code></li>
-          <li><code>pval_norm</code></li>
-          <li><code>var_norm</code></li>
-          <li><code>pval_norm_fdr_bh</code></li>
-        </ul>
-      </li>
-      <li><strong>Geary's C</strong>: stored in <code>anndata.uns["gearyC"]</code> as DataFrame
-        <ul>
-          <li><code>C</code></li>
-          <li><code>pval_norm</code></li>
-          <li><code>var_norm</code></li>
-          <li><code>pval_norm_fdr_bh</code></li>
-        </ul>
-      </li>
-    </ul>
-
-    <h3>Cluster relationship scores</h3>
-    <p>
-      'cluster' is the column in <code>anndata.obs</code> chosen as cluster to calculate the score.
-      Note that although these scores can be <em>computed</em> under any cluster column, only
-      <code>leiden</code> is ever <em>read back</em> — the GeoJSON converter looks up
-      <code>leiden_centrality_scores</code>, <code>leiden_co_occurrence</code> and
-      <code>leiden_nhood_enrichment</code> by those exact names, so results stored under a different
-      cluster key will not appear in the app. Leiden labels must also be castable to integers.
+    <ol class="quick-start">
+      <li><strong>Load datasets</strong> in the top bar picks a dataset.</li>
+      <li><strong>Color hexagons by</strong> chooses what colours the map. The tabs next to the map hold the scores;
+        picking a row there puts that score on the map.</li>
+      <li><strong>Compare</strong> opens a second map, for another dataset
+        or another score.</li>
+      <li><strong>Tutorial</strong> in the top bar walks through the page step by step.</li>
+    </ol>
+    <p class="fold-note">
+      The sections below are folded; open the one you need.
+      <span class="fold-controls">
+        <button type="button" class="link-btn" (click)="setAllFolds(true)">Expand all</button>
+        <span aria-hidden="true">·</span>
+        <button type="button" class="link-btn" (click)="setAllFolds(false)">Collapse all</button>
+      </span>
     </p>
-    <ul>
-      <li><strong>Centrality scores</strong>: stored in <code>anndata.uns["'cluster'_centrality_scores"]</code> as
-        DataFrame with columns:
-        <ul>
-          <li><code>degree_centrality</code></li>
-          <li><code>average_clustering</code></li>
-          <li><code>closeness_centrality</code></li>
-        </ul>
-      </li>
-      <li><strong>Co-occurrence probability</strong>: stored in <code>anndata.uns["'cluster'_co_occurrence"]</code> as
-        dictionary with entries:
-        <ul>
-          <li><code>interval</code> (singular): interval boundaries, array of shape
-            <code>(n_intervals - 1,)</code></li>
-          <li><code>occ</code>: 3D array of shape <code>(n_clusters, n_clusters, n_intervals)</code> (the number of
-            intervals is set when the scores are computed)</li>
-        </ul>
-      </li>
-      <li><strong>Neighborhood enrichment</strong>: stored in <code>anndata.uns["'cluster'_nhood_enrichment"]</code>
-        as dictionary with entries:
-        <ul>
-          <li><code>count</code> (singular): array of shape <code>(n_clust, n_clust)</code>. Stored by Squidpy
-            but not read by the app.</li>
-          <li><code>zscore</code>: array of shape <code>(n_clust, n_clust)</code>. This is the entry the
-            Cluster Information panel plots.</li>
-        </ul>
-      </li>
-    </ul>
+  </section>
 
-    <h3>Gene set scores</h3>
-    <ul>
-      <li><strong>Gene sets</strong>: stored in <code>anndata.uns["genie_genesets"]</code> and
-        <code>anndata.uns["sponge_genesets"]</code> as dictionaries with format:
+  <!-- ===================== Workflow overview ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">account_tree</mat-icon>
+      <span class="fold-title">Workflow overview</span>
+      <span class="fold-sub">From the SWARM pipeline to the web app, in two figures</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <div class="overview-container">
+        <figure class="overview-box">
+          <img src="assets/info/upload-flow.png" alt="Upload workflow" class="overview-img" />
+          <figcaption>Upload workflow. Uploading results from the web app (the <em>Upload results</em> button) is
+            switched off for now.</figcaption>
+        </figure>
+        <figure class="overview-box">
+          <img src="assets/info/overview.png" alt="Overview of SWARM" class="overview-img" />
+          <figcaption>Overview of SWARM.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </details>
+
+  <!-- ===================== The map ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">map</mat-icon>
+      <span class="fold-title">Working with the map</span>
+      <span class="fold-sub">Colouring, resizing, comparing two maps, downloads</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <h3>Colour and legend</h3>
+      <ul>
+        <li><strong>Color hexagons by</strong> lists the observation columns of the dataset (clusters, cell types,
+          annotations, QC values) and the score currently picked in a tab.</li>
+        <li>The legend can be collapsed. For categories, clicking a legend entry selects those spots on the map.</li>
+        <li><strong>Outline by</strong> draws the borders of a second grouping (for example pathologist regions) over
+          the colours. It is hidden for imaging-based datasets (Xenium, MERFISH).</li>
+        <li><strong>Spot shape</strong>: hexagons, or circles at their real size (Visium spots are 55 µm on a 100 µm
+          grid; single cells use their area). Binned grids get square or rectangular tiles.</li>
+      </ul>
+
+      <h3>Map size <span class="new-chip">new</span></h3>
+      <p>
+        Drag the grip in the bottom-right corner of the map to resize it. Width and height change freely; hold
+        <kbd>Shift</kbd> while dragging to keep the proportions. The tissue always fills the frame without being
+        stretched.
+      </p>
+
+      <h3>Comparing two maps</h3>
+      <ul>
+        <li>The <strong>Compare</strong> button opens a second map with its
+          own dataset, colouring and tabs.</li>
+        <li><strong>Same scale</strong> puts both maps on one colour scale.</li>
+        <li><strong>Show Correlation</strong> opens the <em>Live Map Correlation</em> drawer: how the two shown features
+          relate across space (Pearson <em>r</em> or bivariate Moran's <em>I</em>, optionally adjusted for cell-type
+          composition). From there the pair can be shown on the main map as a two-colour (bivariate) blend.</li>
+      </ul>
+
+      <h3>Downloads</h3>
+      <p><strong>Download data</strong> in the top bar gives the loaded dataset as GeoJSON (the map with its scores) or
+        as AnnData. Single result files are listed in the <em>Current Dataset</em> card above under <em>Show analyses
+          and files</em>.</p>
+    </div>
+  </details>
+
+  <!-- ===================== Tabs ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">tab</mat-icon>
+      <span class="fold-title">The analysis tabs</span>
+      <span class="fold-sub">What each tab next to the map shows</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <p>
+        The tabs are grouped into six categories. A greyed-out tab means the loaded dataset has no results for it.
+      </p>
+
+      <details class="subfold">
+        <summary>Cell &amp; Cluster</summary>
         <ul>
-          <li><code>regulator</code>: <code>[gene1, gene2, ..., geneN]</code></li>
+          <li><strong>Cell Information</strong>: every value of the spot or cell you click on the map.</li>
+          <li><strong>Cluster Information</strong> (appears once a cluster is selected; with the map coloured by Leiden
+            clusters, a click selects the whole cluster): cell-type composition, number of spots, neighbourhood
+            enrichment and centrality scores of the cluster, and the <strong>co-occurrence table</strong>, which shows
+            how often clusters occur near each other over a range of distances (50 intervals by default). It helps to
+            find how clusters are arranged in the tissue and whether they form hubs.</li>
+          <li><strong>Further Attributes</strong>: additional per-spot tables that came with the dataset.</li>
         </ul>
-        The two do not use the same identifier type for the regulator keys: TF-GRN gene sets are
-        keyed by gene symbol (e.g. <code>CEBPA</code>), whereas SPONGE gene sets are keyed by
-        Ensembl gene ID (e.g. <code>ENSG00000034239</code>).
-      </li>
-      <li><strong>AUCell</strong>: stored in <code>anndata.obsm["aucell_scores_sponge|genie3"]</code> as DataFrames with
-        regulators as columns.</li>
-      <li><strong>GSVA</strong>: stored in <code>anndata.obsm["spongeffects_GSVA_scores_sponge|genie3"]</code> as
-        DataFrames with regulators as columns.</li>
-      <li><strong>ssGSEA</strong>: stored in <code>anndata.obsm["spongeffects_ssGSEA_scores_sponge|genie3"]</code> as
-        DataFrames with regulators as columns.</li>
-      <li><strong>Viper</strong>: stored in <code>anndata.obsm["viper_scores_genie3"]</code> as DataFrame with
-        regulators as columns.</li>
-    </ul>
+      </details>
 
-    <h3>Tangram</h3>
-    <ul>
-      <li><strong>Cell type compositions</strong>: stored in <code>anndata.obsm["tangram_ct_pred"]</code> as DataFrame
-        with cell types as columns.</li>
-    </ul>
-
-    <h3>ChromVAR score</h3>
-    <ul>
-      <li><strong>ChromVAR projection onto spots</strong>: per-cell ChromVAR deviations C (motifs x cells) are projected
-        onto spots with the Tangram mapping M (cells x spots) as a mass-normalised weighted mean:
-        <code>score[motif, spot] = sum_cells(M[cell, spot] * C[motif, cell]) / sum_cells(M[cell, spot])</code>.
-        Dividing by the spot's mapped mass keeps scores comparable between runs (rebalanced or constrained mappings give
-        spots different total mass); spots with zero mass get a score of 0. Since 2026-11-24 spot values are means, not
-        weighted sums, so ChromVAR spot values from older runs are not comparable with new ones.</li>
-    </ul>
-
-    <h3>LIANA+ scores</h3>
-    <ul>
-      <li><strong>Ligand receptor relationships</strong>:
+      <details class="subfold">
+        <summary>Gene &amp; Pathway Activity</summary>
         <ul>
-          <li><strong>Cosine similarity</strong>: stored in
-            <code>anndata.obsm["ligand_receptor_cosine_similarity"]</code> as array of shape
-            <code>(n_spots, n_interactions)</code>
-          </li>
-          <li><strong>P-value</strong>: stored in <code>anndata.obsm["ligand_receptor_p_value"]</code> as array of shape
-            <code>(n_spots, n_interactions)</code>
-          </li>
-          <li><strong>Category</strong>: stored in <code>anndata.obsm["ligand_receptor_category"]</code> as array of
-            shape <code>(n_spots, n_interactions)</code></li>
-          <li><strong>NMF factors</strong>: stored in <code>anndata.obsm["ligand_receptor_NMF_factors"]</code> as
-            DataFrame with factors as columns.</li>
-          <li><strong>Global scores</strong>: stored in <code>anndata.uns["ligand_receptor_global_scores"]</code> as
-            DataFrame with columns:
+          <li><strong>Gene Expression</strong>: a table of genes with their spatial autocorrelation (Moran's I, Geary's
+            C) and p-values; sort or filter it, and pick a gene to show its normalised expression on the map.</li>
+          <li><strong>Pathway Activity</strong>: PROGENy pathway activity per spot (decoupleR multivariate linear
+            model).</li>
+          <li><strong>DGEA</strong>: differential gene expression between two groups of spots (group 1 against group 2
+            or against all other spots).</li>
+          <li><strong>Group Contrast</strong>: contrasts two groups of spots (for example two annotated regions) over a
+            whole layer of scores at once. The p-values use spatial surrogates, because neighbouring spots are not
+            independent. Results as a table, a z plot, or violin plots of each feature's distribution.</li>
+          <li><strong>Spatial Gradient</strong>: how every feature of a layer changes with the distance to a reference
+            region (for example pathway activity moving away from the stroma). Exploratory: use it to find candidate
+            gradients, not to confirm them.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Regulatory Activity (RNA) <span class="new-chip">new</span></summary>
+        <p>Regulatory programmes scored from RNA. This tab replaces the former regulatory scores view.</p>
+        <ul>
+          <li><strong>TF Activity</strong>: the activity of each transcription factor's target genes (its regulon) per
+            spot, in four sections:
             <ul>
-              <li><code>cosine_similarity_mean</code></li>
-              <li><code>cosine_similarity_std</code></li>
-              <li><code>ligand_receptor_morans</code>: Moran's R score</li>
+              <li><em>All Spots: Summary</em>: one table per TF over all spots. A switch in this section picks one of
+                two methods:
+                <ul>
+                  <li><em>Enrichment (AUCell, GSVA, ssGSEA, VIPER)</em>: is the target set ranked high in this spot?</li>
+                  <li><em>Linear model (ULM)</em>: do the targets, weighted (and signed) by the network, deviate in
+                    this spot?</li>
+                </ul>
+                Both use the same network when the pipeline was given one; ULM otherwise falls back to CollecTRI.</li>
+              <li><em>TF Regulon Network</em>: the TF's targets as a graph.</li>
+              <li><em>TF Activity by Cell Type</em>: where the predicted abundance of a cell type and the ULM activity
+                of a TF are high together (local cosine similarity).</li>
+              <li><em>Selected Spot</em>: the enrichment scores of the spot clicked on the map.</li>
             </ul>
           </li>
-          <li><strong>Interaction names</strong>: stored in <code>anndata.uns["liana_columns"]["ligand_receptor"]</code>
-            as array of shape <code>(n_interactions,)</code></li>
+          <li><strong>Edge Evidence</strong>: one row per TF→target edge of the RNA network, with what supports it: the
+            network weight and rank, Pearson <em>r</em> and bivariate Moran's <em>I</em> of TF and target over the
+            spots and, when a GRN evaluation exists, its grade, linked peaks, motif and footprint evidence. Chips above
+            the table summarise the TF itself (expression, regulon activity, chromVAR, differential motif activity,
+            footprint).</li>
+          <li><strong>ceRNA Module Activity</strong>: activity of ceRNA modules, a hub gene with the RNAs it competes
+            with for shared microRNAs (SPONGE network), scored with AUCell, GSVA or ssGSEA.</li>
+          <li><strong>Network badge</strong>: each panel names the network its scores were computed on, for example
+            <span class="badge-sample">Network: GENIE3, inferred from this sample, unsigned</span>. Hover it for the
+            meaning of each origin; see <em>How the scores are computed</em> below.</li>
+          <li><strong>Gene set subgraph</strong>: picking a TF or ceRNA module shows the part of the network around its
+            genes. The slider above the graph filters edges by weight (TF network) or p-value (SPONGE).
+            <em>MinEdges</em> keeps the graph readable: it takes the best MinEdges edges that pass the filter, infers
+            their nodes, and adds back all filtered edges between those nodes. So the slider limits how many nodes are
+            shown, while every significant edge between the shown nodes stays in the graph. If fewer edges pass the
+            filter than MinEdges, the effective cutoff differs from the slider value. The gene set can be sent to
+            g:Profiler for enrichment analysis.</li>
         </ul>
-      </li>
-      <li><strong>Cell type composition - TF activity similarity</strong>:
+      </details>
+
+      <details class="subfold">
+        <summary>ATAC / Multiome</summary>
+        <p>Only for datasets with chromatin accessibility (multiome) data mapped onto the spots.</p>
         <ul>
-          <li><strong>Cosine similarity</strong>: stored in
-            <code>anndata.obsm["cell_comp_tf_activity_cosine_similarity"]</code> as array of shape
-            <code>(n_spots, n_interactions)</code>
-          </li>
-          <li><strong>Category</strong>: stored in <code>anndata.obsm["cell_comp_tf_activity_category"]</code> as array
-            of shape <code>(n_spots, n_interactions)</code></li>
-          <li><strong>Global scores</strong>: stored in <code>anndata.uns["cell_comp_tf_activity_global_scores"]</code>
-            as DataFrame with columns:
+          <li><strong>Motif Activity</strong>: chromVAR motif accessibility, in two sections.
+            <em>All Spots: Summary</em> ranks motifs by how spatially structured their chromVAR score is (Moran's I or
+            Geary's C, with the TF and JASPAR annotation); <em>Show</em> puts a motif on the map, and ticked motifs can
+            be summed. <em>By Group: Differential Activity</em> lists motifs whose accessibility differs between
+            groups; the map is coloured by the chosen grouping, and Show puts a motif or its TF's expression on it.</li>
+          <li><strong>Footprints</strong>: TF footprint profiles around motif sites, aggregated per cell type over the
+            whole genome.</li>
+          <li><strong>GRN Evaluation</strong>: the TF–peak–gene network (prior, extended or full), then peak–gene link
+            and motif statistics and evaluation plots.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Cell–Cell Communication</summary>
+        <p>Formerly called <em>LIANA+</em>. Bivariate LIANA+ scores between ligand- and receptor-expressing spots.</p>
+        <ul>
+          <li><strong>Ligand–Receptor Pairs</strong>: a table of the global scores of each interaction (mean and
+            standard deviation of the local cosine similarity, Moran's R). Each row can show the local score, its
+            p-value or its category (high–high, high–low, …) on the map.</li>
+          <li><strong>Ligand–Receptor Programs</strong>: communication programs found by non-negative matrix
+            factorisation (NMF) of all local ligand–receptor scores. Each program groups interactions that are active
+            in the same places; <em>Show</em> puts a program's score per spot on the map.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Spatial Correlation</summary>
+        <ul>
+          <li><strong>Cross-layer spatial correlation</strong>: a heatmap of how features from different layers (genes,
+            pathways, TFs, cell types, …) correlate across the tissue, as Pearson <em>r</em> or bivariate Moran's
+            <em>I</em>. Optionally adjusted for cell-type composition or sequencing depth (partial correlation). Pick
+            a cell for the pair's scatter plot and statistics, or colour the map with the two-colour blend.</li>
+        </ul>
+      </details>
+    </div>
+  </details>
+
+  <!-- ===================== Score explanations ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">functions</mat-icon>
+      <span class="fold-title">How the scores are computed</span>
+      <span class="fold-sub">Short explanations of each method</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <details class="subfold">
+        <summary>Spatial statistics (Squidpy)</summary>
+        <ul>
+          <li><strong>Spatial autocorrelation</strong>: is a feature clustered in space or spread randomly? Moran's I
+            (global, −1 to +1; near +1 = clustered) and Geary's C (local, 0 to 2; below 1 = clustered).</li>
+          <li><strong>Centrality scores</strong>: how structurally important each cluster is in the spatial
+            neighbourhood graph (degree, closeness, clustering coefficient).</li>
+          <li><strong>Neighbourhood enrichment</strong>: do two clusters neighbour each other more often than by chance
+            (z-score of a permutation test)?</li>
+          <li><strong>Co-occurrence probability</strong>: how often a cluster occurs within a given distance of
+            another.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>TF and ceRNA module activity</summary>
+        <p>All of these score a set of target genes per spot. They show where a programme is active, not support for
+          single TF→target or ceRNA edges. Only the top regulons are scored (at least 10 targets, ranked by edge
+          weight).</p>
+        <ul>
+          <li><strong>AUCell</strong>: area under the recovery curve of the targets among the spot's top-ranked genes
+            (0–1, unsigned).</li>
+          <li><strong>GSVA</strong> and <strong>ssGSEA</strong>: enrichment of the targets relative to the other spots,
+            so values depend on the rest of the dataset (unsigned).</li>
+          <li><strong>VIPER</strong>: enrichment that takes each target's direction and weight into account (signed;
+            TFs only).</li>
+          <li><strong>ULM</strong> (decoupleR univariate linear model): per spot, regresses expression on the TF's
+            target weights; the score is the t-value of the fit, with a BH-adjusted p-value. With a signed network,
+            repressed targets count against the TF.</li>
+          <li>In mapped (Tangram) datasets a spot value is the mean over the cells mapped to that spot.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Network badge: where a network comes from</summary>
+        <ul>
+          <li><strong>inferred from this sample</strong>: learned from this dataset (for example GENIE3 co-expression),
+            so scoring the same data with it is partly circular.</li>
+          <li><strong>inferred from a cohort</strong>: learned from an external patient cohort (for example GENIE3 or
+            SPONGE on TCGA).</li>
+          <li><strong>inferred</strong>: learned from data, source not recorded.</li>
+          <li><strong>prior</strong>: curated and independent of the data (CollecTRI, OmniPath).</li>
+          <li><strong>signed</strong> edges are activating or repressing; <strong>unsigned</strong> edges only have a
+            weight.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Cell–cell communication and pathway activity</summary>
+        <ul>
+          <li><strong>Ligand–receptor scores</strong> (LIANA+): local cosine similarity between ligand and receptor in
+            neighbouring spots, a permutation p-value, and a category (high–high, high–low, low–high, low–low).</li>
+          <li><strong>TF activity by cell type</strong>: the same local similarity, between a cell type's predicted
+            abundance and a TF's ULM activity.</li>
+          <li><strong>Pathway activity</strong>: decoupleR multivariate linear model on PROGENy footprint genes.</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>ChromVAR on spots</summary>
+        <p>
+          Per-cell chromVAR deviations are projected onto spots with the Tangram mapping as a mass-normalised mean:
+          <code>score[motif, spot] = sum_cells(M[cell, spot] * C[motif, cell]) / sum_cells(M[cell, spot])</code>.
+          Dividing by the spot's mapped mass keeps scores comparable between runs; spots with no mapped mass get 0.
+          Since 2026-11-24 spot values are means, not weighted sums, so values from older runs are not comparable with
+          new ones.
+        </p>
+      </details>
+    </div>
+  </details>
+
+  <!-- ===================== Data format reference ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">data_object</mat-icon>
+      <span class="fold-title">Data format reference</span>
+      <span class="fold-sub">For pipeline developers: where each result is stored in the AnnData</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <p>
+        The web app reads the <code>anndata</code> format. All <code>obs</code> and <code>var</code> columns are shown,
+        so clean the AnnData first. Genes must be gene symbols.
+      </p>
+
+      <details class="subfold">
+        <summary>Counts, observations, genes</summary>
+        <ul>
+          <li><strong>Counts</strong>: <code>anndata.X</code></li>
+          <li><strong>Observations</strong> (per spot): <code>anndata.obs</code></li>
+          <li><strong>Genes</strong>: <code>anndata.var</code>, <b>gene symbols only</b></li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Spatial autocorrelation</summary>
+        <ul>
+          <li><strong>Moran's I</strong>: <code>anndata.uns["moranI"]</code>, DataFrame with columns <code>I</code>,
+            <code>pval_norm</code>, <code>var_norm</code>, <code>pval_norm_fdr_bh</code></li>
+          <li><strong>Geary's C</strong>: <code>anndata.uns["gearyC"]</code>, DataFrame with columns <code>C</code>,
+            <code>pval_norm</code>, <code>var_norm</code>, <code>pval_norm_fdr_bh</code></li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Cluster relationship scores</summary>
+        <p>
+          'cluster' is the <code>anndata.obs</code> column the scores were computed on. Scores can be computed for any
+          cluster column, but only <code>leiden</code> is read back: the GeoJSON converter looks up
+          <code>leiden_centrality_scores</code>, <code>leiden_co_occurrence</code> and
+          <code>leiden_nhood_enrichment</code> by those exact names. Leiden labels must be castable to integers.
+        </p>
+        <ul>
+          <li><strong>Centrality scores</strong>: <code>anndata.uns["'cluster'_centrality_scores"]</code>, DataFrame
+            with columns <code>degree_centrality</code>, <code>average_clustering</code>,
+            <code>closeness_centrality</code></li>
+          <li><strong>Co-occurrence probability</strong>: <code>anndata.uns["'cluster'_co_occurrence"]</code>,
+            dictionary with
             <ul>
-              <li><code>cosine_similarity_mean</code></li>
-              <li><code>cosine_similarity_std</code></li>
+              <li><code>interval</code> (singular): interval boundaries, shape <code>(n_intervals - 1,)</code></li>
+              <li><code>occ</code>: shape <code>(n_clusters, n_clusters, n_intervals)</code></li>
             </ul>
           </li>
-          <li><strong>Interaction names</strong>: stored in
-            <code>anndata.uns["liana_columns"]["cell_comp_tf_activity"]</code> as array of shape
-            <code>(n_interactions,)</code>
+          <li><strong>Neighbourhood enrichment</strong>: <code>anndata.uns["'cluster'_nhood_enrichment"]</code>,
+            dictionary with
+            <ul>
+              <li><code>count</code> (singular): shape <code>(n_clust, n_clust)</code>; stored by Squidpy, not read by
+                the app</li>
+              <li><code>zscore</code>: shape <code>(n_clust, n_clust)</code>; plotted in Cluster Information</li>
+            </ul>
           </li>
         </ul>
-      </li>
-      <li><strong>TF activity</strong>:
-        <ul>
-          <li><strong>ULM score</strong>: stored in <code>adata.obsm["tf_activity_score_ulm"]</code> as DataFrame with
-            TFs as columns.</li>
-          <li><strong>ULM p-adjusted value</strong>: stored in <code>adata.obsm["tf_activity_padj_ulm"]</code> as
-            DataFrame with TFs as columns.</li>
-        </ul>
-      </li>
-      <li><strong>Pathway activity</strong>:
-        <ul>
-          <li><strong>MLM score</strong>: stored in <code>adata.obsm["pathway_activity_score_mlm"]</code> as DataFrame
-            with pathways as columns.</li>
-          <li><strong>MLM p-adjusted value</strong>: stored in <code>adata.obsm["pathway_activity_padj_mlm"]</code> as
-            DataFrame with pathways as columns.</li>
-        </ul>
-      </li>
-    </ul>
+      </details>
 
-    <h3>We furthermore use GRNs computed using SPONGE and a TF-GRN method (e.g. GENIE3 or GRNBoost2), both CSV-formatted.</h3>
+      <details class="subfold">
+        <summary>TF and ceRNA module scores (Regulatory Activity tab)</summary>
+        <ul>
+          <li><strong>Gene sets</strong>: <code>anndata.uns["genie_genesets"]</code> and
+            <code>anndata.uns["sponge_genesets"]</code>, dictionaries <code>regulator: [gene1, …, geneN]</code>.
+            TF-GRN gene sets are keyed by gene symbol (e.g. <code>CEBPA</code>), SPONGE gene sets by Ensembl gene ID
+            (e.g. <code>ENSG00000034239</code>).</li>
+          <li><strong>AUCell</strong>: <code>anndata.obsm["aucell_scores_sponge|genie3"]</code></li>
+          <li><strong>GSVA</strong>: <code>anndata.obsm["spongeffects_GSVA_scores_sponge|genie3"]</code></li>
+          <li><strong>ssGSEA</strong>: <code>anndata.obsm["spongeffects_ssGSEA_scores_sponge|genie3"]</code></li>
+          <li><strong>VIPER</strong>: <code>anndata.obsm["viper_scores_genie3"]</code></li>
+          <li><strong>ULM score</strong> and <strong>adjusted p-value</strong>:
+            <code>anndata.obsm["tf_activity_score_ulm"]</code>, <code>anndata.obsm["tf_activity_padj_ulm"]</code></li>
+          <li>All are DataFrames with regulators (TFs, modules) as columns.</li>
+          <li><strong>Network badge</strong>: the GeoJSON's <code>meta["regulatory_networks"]</code> holds one entry per
+            score family (<code>tf_enrichment</code>, <code>tf_ulm</code>, <code>cerna</code>), each
+            <code>{{ '{' }}"name", "origin", "signed"{{ '}' }}</code>, with origin one of <code>sample</code>,
+            <code>cohort</code>, <code>inferred</code>, <code>prior</code>.</li>
+        </ul>
+      </details>
 
-    <h4>TF-GRN (e.g. GENIE3 / GRNBoost2):</h4>
-    <pre class="codeblock"><code>regulatoryGene,targetGene,weight
+      <details class="subfold">
+        <summary>Pathway activity</summary>
+        <ul>
+          <li><strong>MLM score</strong> and <strong>adjusted p-value</strong>:
+            <code>anndata.obsm["pathway_activity_score_mlm"]</code>,
+            <code>anndata.obsm["pathway_activity_padj_mlm"]</code>, DataFrames with pathways as columns</li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Cell–cell communication (LIANA+)</summary>
+        <p>Ligand–receptor pairs, arrays of shape <code>(n_spots, n_interactions)</code> unless noted:</p>
+        <ul>
+          <li><strong>Cosine similarity</strong>: <code>anndata.obsm["ligand_receptor_cosine_similarity"]</code></li>
+          <li><strong>P-value</strong>: <code>anndata.obsm["ligand_receptor_p_value"]</code></li>
+          <li><strong>Category</strong>: <code>anndata.obsm["ligand_receptor_category"]</code></li>
+          <li><strong>NMF factors</strong>: <code>anndata.obsm["ligand_receptor_NMF_factors"]</code>, DataFrame with
+            factors as columns</li>
+          <li><strong>Global scores</strong>: <code>anndata.uns["ligand_receptor_global_scores"]</code>, DataFrame with
+            <code>cosine_similarity_mean</code>, <code>cosine_similarity_std</code>,
+            <code>ligand_receptor_morans</code> (Moran's R)</li>
+          <li><strong>Interaction names</strong>: <code>anndata.uns["liana_columns"]["ligand_receptor"]</code>, shape
+            <code>(n_interactions,)</code></li>
+        </ul>
+        <p>TF activity by cell type (cell-type composition vs TF activity), same shapes:</p>
+        <ul>
+          <li><strong>Cosine similarity</strong>:
+            <code>anndata.obsm["cell_comp_tf_activity_cosine_similarity"]</code></li>
+          <li><strong>Category</strong>: <code>anndata.obsm["cell_comp_tf_activity_category"]</code></li>
+          <li><strong>Global scores</strong>: <code>anndata.uns["cell_comp_tf_activity_global_scores"]</code>, DataFrame
+            with <code>cosine_similarity_mean</code>, <code>cosine_similarity_std</code></li>
+          <li><strong>Interaction names</strong>:
+            <code>anndata.uns["liana_columns"]["cell_comp_tf_activity"]</code></li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Tangram and ChromVAR</summary>
+        <ul>
+          <li><strong>Cell-type compositions</strong>: <code>anndata.obsm["tangram_ct_pred"]</code>, DataFrame with cell
+            types as columns</li>
+          <li><strong>ChromVAR on spots</strong>: per-cell deviations projected with the Tangram mapping, see
+            <em>How the scores are computed</em></li>
+        </ul>
+      </details>
+
+      <details class="subfold">
+        <summary>Network files (CSV)</summary>
+        <p>A TF-GRN (for example GENIE3 or GRNBoost2) and a SPONGE ceRNA network, both as CSV.</p>
+        <h4>TF-GRN</h4>
+        <pre class="codeblock"><code>regulatoryGene,targetGene,weight
 FOXM1,KIF20A,0.06364686682258</code></pre>
-
-    <h4>Sponge:</h4>
-    <p>interaction network</p>
-    <pre
-      class="codeblock"><code>geneA,geneB,df,cor,pcor,mscor,p.val,p.adj
+        <h4>SPONGE interaction network</h4>
+        <pre class="codeblock"><code>geneA,geneB,df,cor,pcor,mscor,p.val,p.adj
 ENSG00000182141,ENSG00000258630,1,0.121684631317227,0.0764637550413806,0.0452208762758468,0.029426,0.519790968019617</code></pre>
-    <p>network analysis</p>
-    <pre class="codeblock"><code>gene,degree,eigenvector,betweenness,page_rank
+        <h4>SPONGE network analysis</h4>
+        <pre class="codeblock"><code>gene,degree,eigenvector,betweenness,page_rank
 ENSG00000158486,2383,0.198411022951078,4746.3198009264,4.10493693317117e-05</code></pre>
-  </section>
+      </details>
+    </div>
+  </details>
 
-  <section class="card">
-    <h2>Explanation of the scores</h2>
-
-    <h3>Squidpy scores</h3>
-    <ul>
-      <li>Spatial Autocorrelation scores</li>
-      <ul>
-        <li>Is the expression of a gene clustered in space or more randomly distributed?</li>
-        <li>Moran's I (global correlation)</li>
-        <li>Geary's C (local correlation)</li>
-      </ul>
-      <li>Cluster interaction scores</li>
-      <ul>
-        <li>How do clusters of cells interact with each other?</li>
-        <li>Centrality scores</li>
-        <ul>
-          <li>How structurally important is each cluster is in the tissue 'network'?</li>
-        </ul>
-        <li>Neighborhood enrichment</li>
-        <ul>
-          <li>Do certain clusters tend to be neighbors more often than expected by chance?</li>
-        </ul>
-        <li>Co-occurrence probability</li>
-        <ul>
-          <li>How often do two clusters occur within a given radius?</li>
-        </ul>
-      </ul>
-    </ul>
-    <p>&nbsp;</p>
-    <h3>Gene set scores</h3>
-    <ul>
-      <li>GSVA</li>
-      <ul>
-        <li>How are the genes in a gene set expressed compared to the rest of the genes?</li>
-      </ul>
-      <li>ssGSEA </li>
-      <ul>
-        <li>&nbsp;like GSEA on each sample individually</li>
-        <li>Are the genes from this gene set enriched in this spot?</li>
-      </ul>
-      <li>AUCell</li>
-      <ul>
-        <li>How many genes of a gene set are highly expressed in this spot?</li>
-      </ul>
-      <li>VIPER</li>
-      <ul>
-        <li>How active is the regulator based on how active and coordinately regulated the target genes are?</li>
-      </ul>
-    </ul>
-    <p>&nbsp;</p>
-
-
-  </section>
-
-  <section class="card" id="views-section">
-    <h2>Views</h2>
-    <p>Different views for the hexagon map can be selected through a dropdown menu.
-      The views visualize different types of regulatory information as well as the observation columns of the anndata
-    </p>
-    <section id="gene-expression-view">
-      <h3>Gene Expression View</h3>
-      The user can visualize normalized gene expression for each spot in the map. A table
-      appears underneath the main visualization, where rows represent genes, and autocor-
-      relation scores such as Moran’s I or Geary’s C, along with p-values, are shown. Genes
-      can be sorted by any column or filtered by name. Pressing the ”Show” button triggers
-      a request to the backend that retrieves expression values for each spot and updates the
-      main visualization.
-    </section>
-    <h3>Leiden Clustering View</h3>
-    The Leiden clustering view has specific properties that allow the user to analyze differ-
-    ent spatial transcriptomics scores that are determined based on the clustering and/or a
-    nearest neighbor graph built on the spatial data. When you click on a spot, the whole
-    cluster will be selected instead of just a single spot. In the side panel,
-    the cell-type composition, number of spots in the cluster, neighborhood enrichment
-    scores, and centrality scores of the cluster can be viewed.
-
-    <h3>Regulatory Scores View</h3>
-    To explore important regulatory modules in specific tissue areas, the user is provided
-    with the regulatory scores view, which is also visible when the website is first loaded.
-    To integrate the regulatory information into the spatial map, upon selection of a gene
-    set of the TF-GRN or SPONGE network, different types of scores can be visualized
-    on the map. These scores show the importance of the gene set in a spot and can be
-    compared directly on the map, allowing for the identification of tissue regions where a
-    specific regulatory module shows higher activity.
-
-    <h3>LIANA+ Scores</h3>
-    For the bivariate LIANA+ scores, a table containing the global scores, such as mean
-    and standard deviation of the local cosine similarities or Moran’s R, appears below the
-    main visualization. Each row has ”Show” buttons for fetching and visualizing
-    either the local scores, p-values, or categories.
-    The LIANA+ scores also contain the TF and pathway activity scores and p-values
-    computed with decoupler’s univariate and multivariate linear model functions, respec-
-    tively
-
-    <h2> Unique features of the Views </h2>
-    <h3>GeneSet Subgraphs</h3>
-    In the <strong>Regulatory Scores View</strong> you are provided with a subgraph of the network that is based on
-    the currently selected gene set in the geneset-dropdown menu. This subgraph is built from the geneset and the
-    prefiltered
-    TF-GRN/Sponge network. After selecting all edges involving a gene set node, the edges are filtered for your
-    weight/pvalue filter (slider above the graph).
-    The MinEdges slider controls the size of the network by selecting the best MinEdges edges from the remaining network
-    after filtering for your p-value/weight threshold.
-    From these edges, the nodes and the real cutoff are inferred (if you have less nodes than MinEdges after filtering
-    with weight/pvalue than cutoff will differ from what you selected in the slider).
-    The parameter is called MinEdges,because the original edges of the nodes inferred from the best edges are re-added
-    to the graph. So MinEdges essentially regulates the Number
-    of Nodes by limiting the edges we take into account first and inferring the nodes from them. This ensures that the
-    graph does not get too large but you can still assume that for a given all significant
-    edges are displayed.
-    <h3>Co-Occurrence-Table</h3>
-    At the bottom of the <strong>Leiden-Cluster-View</strong>, the co-occurrence table will open, where the user can
-    explore the
-    co-occurrence of clusters in different bin-like intervals (default is 50 intervals).
-    Therefore, this view does not just allow visualization of the clustering but also helps
-    discover more complex patterns like how clusters of spots interact and whether they form
-    organizational ’hubs’. This is specifically useful
-    to understand tissue organization and how the cells in the spots act collectively.
-
-  </section>
-
-
-
-  <section class="card">
-    <h2>Contact</h2>
-    <p>
-      For questions, suggestions or feedback, please contact
-      <a href="mailto:annika.fomm@tum.de">annika.fomm(at)tum.de</a>
-    </p>
-  </section>
-
-  <section class="card">
-    <h2>Legal Notice & Data Privacy</h2>
-    <p>
-      This website is operated by the Professorship for Data Science in Systems Biology at the Technical University of Munich.
-    </p>
-    <div style="display: flex; gap: 1rem; align-items: center; margin-top: 0.75rem; flex-wrap: wrap;">
-      <a href="https://exbio.wzw.tum.de/impressum#de" target="_blank" rel="noopener" class="legal-link">
-        <mat-icon style="vertical-align: middle; font-size: 1.1rem; width: 1.1rem; height: 1.1rem;">gavel</mat-icon>
-        Impressum (DE)
-      </a>
-      <a href="https://exbio.wzw.tum.de/legal-notice#en" target="_blank" rel="noopener" class="legal-link">
-        <mat-icon style="vertical-align: middle; font-size: 1.1rem; width: 1.1rem; height: 1.1rem;">gavel</mat-icon>
-        Legal Notice (EN)
-      </a>
-      <button mat-stroked-button color="primary" (click)="openPrivacyPolicy()" style="border-radius: 6px;">
+  <!-- ===================== Privacy ===================== -->
+  <details class="card fold">
+    <summary>
+      <mat-icon class="fold-icon">policy</mat-icon>
+      <span class="fold-title">Privacy and usage statistics</span>
+      <span class="fold-sub">Analytics only after you opt in</span>
+      <mat-icon class="fold-chevron">expand_more</mat-icon>
+    </summary>
+    <div class="fold-body">
+      <p>
+        SWARM counts visits with Matomo only if you accept in the small banner at the bottom of the page. Your choice is
+        stored in your browser and can be changed at any time in the privacy policy. Impressum and legal notice are
+        linked in the page footer.
+      </p>
+      <button mat-stroked-button type="button" (click)="openPrivacyPolicy()">
         <mat-icon>policy</mat-icon>
-        Privacy Policy / Datenschutzerklärung
+        Privacy policy and analytics setting
       </button>
     </div>
-  </section>
+  </details>
 
 </div>

@@ -1,40 +1,5 @@
-<mat-expansion-panel>
-  <mat-expansion-panel-header>
-    <span class="hx-title-with-info">
-      Peak-Gene Link Statistics
-      <button mat-icon-button type="button" class="hx-info-btn"
-        [matTooltip]="infoService.getScoreInfo('peak_gene_links') || ''" matTooltipPosition="above"
-        (click)="$event.stopPropagation()">
-        <mat-icon>help_outline</mat-icon>
-      </button>
-    </span>
-  </mat-expansion-panel-header>
-  <div class="grn-stats-container" style="width: 100%; overflow-x: auto;">
-    <app-table [data]="peakStats" [features]="features" [datasetId]="datasetId" [isCompare]="isCompare"
-      [showIndexColumn]="false" (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
-    </app-table>
-  </div>
-</mat-expansion-panel>
-
-<mat-expansion-panel *ngIf="hasMotifStats">
-  <mat-expansion-panel-header>
-    <span class="hx-title-with-info">
-      Motif Statistics
-      <button mat-icon-button type="button" class="hx-info-btn"
-        [matTooltip]="infoService.getScoreInfo('chromvar_motif_activity') || ''" matTooltipPosition="above"
-        (click)="$event.stopPropagation()">
-        <mat-icon>help_outline</mat-icon>
-      </button>
-    </span>
-  </mat-expansion-panel-header>
-  <div class="grn-stats-container" style="width: 100%; overflow-x: auto;">
-    <app-table [data]="motifStats" [features]="features" [datasetId]="datasetId" [isCompare]="isCompare"
-      [showIndexColumn]="false" (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
-    </app-table>
-  </div>
-</mat-expansion-panel>
-
-<mat-expansion-panel>
+<mat-accordion multi class="grn-evaluation-sections">
+<mat-expansion-panel [expanded]="true">
   <mat-expansion-panel-header>
     <span class="hx-title-with-info">
       TF Gene Network Graph
@@ -73,7 +38,7 @@
       </mat-progress-spinner>
     </div>
     <div [id]="priorContainerId" class="tf-graph-container"
-      style="width: 100%; height: 600px; border: 1px solid #ddd; margin-top: 10px; position: relative;">
+      style="width: 100%; height: 600px; margin-top: 10px; position: relative;">
     </div>
   </div>
 
@@ -85,7 +50,7 @@
       </mat-progress-spinner>
     </div>
     <div [id]="extendedContainerId" class="tf-graph-container"
-      style="width: 100%; height: 600px; border: 1px solid #ddd; margin-top: 10px; position: relative;">
+      style="width: 100%; height: 600px; margin-top: 10px; position: relative;">
     </div>
   </div>
 
@@ -97,10 +62,46 @@
       </mat-progress-spinner>
     </div>
     <div [id]="fullContainerId" class="tf-graph-container"
-      style="width: 100%; height: 600px; border: 1px solid #ddd; margin-top: 10px; position: relative;">
+      style="width: 100%; height: 600px; margin-top: 10px; position: relative;">
     </div>
   </div>
 
+</mat-expansion-panel>
+
+<mat-expansion-panel>
+  <mat-expansion-panel-header>
+    <span class="hx-title-with-info">
+      Peak-Gene Link Statistics
+      <button mat-icon-button type="button" class="hx-info-btn"
+        [matTooltip]="infoService.getScoreInfo('peak_gene_links') || ''" matTooltipPosition="above"
+        (click)="$event.stopPropagation()">
+        <mat-icon>help_outline</mat-icon>
+      </button>
+    </span>
+  </mat-expansion-panel-header>
+  <div class="grn-stats-container" style="width: 100%; overflow-x: auto;">
+    <app-table [data]="peakStats" [features]="features" [datasetId]="datasetId" [isCompare]="isCompare"
+      [showIndexColumn]="false" (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
+    </app-table>
+  </div>
+</mat-expansion-panel>
+
+<mat-expansion-panel *ngIf="hasMotifStats">
+  <mat-expansion-panel-header>
+    <span class="hx-title-with-info">
+      Motif Statistics
+      <button mat-icon-button type="button" class="hx-info-btn"
+        [matTooltip]="infoService.getScoreInfo('chromvar_motif_activity') || ''" matTooltipPosition="above"
+        (click)="$event.stopPropagation()">
+        <mat-icon>help_outline</mat-icon>
+      </button>
+    </span>
+  </mat-expansion-panel-header>
+  <div class="grn-stats-container" style="width: 100%; overflow-x: auto;">
+    <app-table [data]="motifStats" [features]="features" [datasetId]="datasetId" [isCompare]="isCompare"
+      [showIndexColumn]="false" (loadingChange)="tableLoadingChange.emit($event)" (featuresUpdated)="featuresUpdated.emit()">
+    </app-table>
+  </div>
 </mat-expansion-panel>
 
 <!-- GRN Plots Panel -->
@@ -139,3 +140,4 @@
   </p>
 
 </mat-expansion-panel>
+</mat-accordion>

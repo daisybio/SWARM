@@ -1,0 +1,72 @@
+<div class="edge-evidence-panel">
+
+  <div class="selected-gene-info with-badge">
+    <div>
+      <strong>Current selection</strong><br>
+      TF: {{ tf || 'None' }}<br>
+      <ng-container *ngIf="showAtac && selectedRun">GRN evaluation: {{ runLabel(selectedRun) }}</ng-container>
+    </div>
+    <app-network-badge class="selection-badge" [info]="networkInfo"></app-network-badge>
+  </div>
+
+  <div class="panel-toolbar">
+    <mat-form-field appearance="fill" class="dataset-dropdown compact-field tf-field">
+      <mat-label>TF</mat-label>
+      <input matInput type="text" [(ngModel)]="tfQuery" [matAutocomplete]="tfAuto" aria-label="TF">
+      <mat-autocomplete #tfAuto="matAutocomplete" (optionSelected)="onTfPicked($event.option.value)">
+        <mat-option *ngFor="let o of filteredTfs" [value]="o.tf">
+          {{ o.tf }} <span class="tf-option-meta">{{ o.rna_targets }} network targets<ng-container *ngIf="hasAtac">, {{
+              o.evaluated_edges }} evaluated edges</ng-container></span>
+        </mat-option>
+      </mat-autocomplete>
+    </mat-form-field>
+
+    <mat-form-field appearance="fill" class="dataset-dropdown run-field"
+      *ngIf="hasAtac && (response?.runs?.length ?? 0) > 0">
+      <mat-label>GRN evaluation run</mat-label>
+      <mat-select [value]="run" (selectionChange)="onRunChange($event.value)">
+        <mat-option *ngFor="let r of response?.runs" [value]="r.run">{{ runLabel(r) }}</mat-option>
+      </mat-select>
+    </mat-form-field>
+
+  </div>
+
+  <div class="tf-layers" *ngIf="response?.tf_layers?.length">
+    <h4 class="hx-title-with-info">
+      {{ response?.tf }} Overview
+      <button mat-icon-button type="button" class="hx-info-btn" aria-label="About the TF layers"
+        matTooltip="Layers that describe the TF, not single edges: its expression (15), the activity of its regulon (3) and, with ATAC data, chromVAR (12), differential motif activity (13) and global footprints (14)."
+        matTooltipPosition="above">
+        <mat-icon>help_outline</mat-icon>
+      </button>
+    </h4>
+    <div class="tf-layer-list">
+      <span class="tf-layer" *ngFor="let l of response?.tf_layers"><strong>{{ layerLabel(l) }}</strong> {{ layerText(l)
+        }}</span>
+    </div>
+  </div>
+
+  <h4 class="hx-title-with-info">
+    Edges of {{ tf || 'the TF' }}
+    <button mat-icon-button type="button" class="hx-info-btn" aria-label="About the edge table"
+      [matTooltip]="infoService.getScoreInfo('edge_evidence') || ''" matTooltipPosition="above">
+      <mat-icon>help_outline</mat-icon>
+    </button>
+    <mat-progress-spinner *ngIf="loading" mode="indeterminate" [diameter]="18"></mat-progress-spinner>
+  </h4>
+  <p class="edge-note" *ngIf="response && !loading">
+    <ng-container *ngIf="response.tf_in_rna_network">The strongest edges of the RNA network (up to 300)</ng-container>
+    <ng-container *ngIf="!response.tf_in_rna_network && response.rna_network_available">{{ response.tf }} has no targets
+      in the RNA network</ng-container>
+    <ng-container *ngIf="showAtac">, with the {{ response.atac_edges }} {{ response.atac_edges === 1 ? 'edge' : 'edges'
+      }} of the GRN evaluation run ({{ gradeSummary }})</ng-container>
+    <ng-container *ngIf="hasAtac && !showAtac">; {{ response.tf }} has no edges in the GRN evaluation</ng-container>.
+  </p>
+
+  <div class="edge-table-scroll">
+    <app-table [data]="tableData" [features]="features" [datasetId]="datasetId" [isCompare]="isCompare"
+      indexColumnLabel="Target" [emptyMessage]="emptyMessage" [columnInfoOverrides]="columnInfo"
+      [countColumns]="countColumns" [cellClass]="cellClass" [cellTooltip]="cellTooltip" [customActions]="customActions"
+      [customActive]="shownTarget" (customAction)="onCustomAction($event)"></app-table>
+  </div>
+</div>

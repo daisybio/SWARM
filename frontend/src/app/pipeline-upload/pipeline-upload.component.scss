@@ -140,27 +140,4 @@ small {
   display: flex;
   gap: 12px;
   margin-top: 20px;
-
-  button {
-    padding: 10px 16px;
-    border-radius: 12px;
-    border: none;
-    background: var(--swarm-primary);
-    color: black;
-    font-weight: 700;
-    cursor: pointer;
-    box-shadow: 0 2px 8px rgba(255, 152, 0, 0.2);
-    transition: all 0.2s ease;
-
-    &:hover:not([disabled]) {
-      background: #fb8c00;
-      box-shadow: 0 4px 12px rgba(255, 152, 0, 0.3);
-    }
-
-    &[disabled] {
-      opacity: .55;
-      cursor: not-allowed;
-      box-shadow: none;
-    }
-  }
 }

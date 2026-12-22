@@ -6,6 +6,15 @@
   </button>
 </h4>
 
+<div class="mode-toggle">
+  <mat-button-toggle-group [value]="mode" (change)="setMode($event.value)" aria-label="Contrast mode">
+    <mat-button-toggle value="single" matTooltip="Contrast two groups of spots in this section.">This section</mat-button-toggle>
+    <mat-button-toggle value="sections" [matTooltip]="crossInfo">Across sections</mat-button-toggle>
+  </mat-button-toggle-group>
+</div>
+
+<ng-container *ngIf="mode === 'single'">
+
 <div *ngIf="isLoadingOptions" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading options…</div>
 <div *ngIf="optionsError" class="no-data">{{ optionsError }}</div>
 
@@ -72,6 +81,134 @@
       <span *ngIf="result.dropped.length" [matTooltip]="result.dropped.join(', ')"> {{ result.dropped.length }} features left out (covariates themselves or fully explained by them; hover for the list).</span>
     </div>
   </div>
-  <app-table [data]="tableData" [indexColumnLabel]="'Feature'" [columnInfoOverrides]="columnInfoOverrides"
+  <div class="view-toggle">
+    <mat-button-toggle-group [value]="resultView" (change)="setView($event.value)" aria-label="Result view">
+      <mat-button-toggle value="table" matTooltip="Every feature with its numbers">Table</mat-button-toggle>
+      <mat-button-toggle value="z" matTooltip="The z of every feature at a glance; click a row for its distribution">z plot</mat-button-toggle>
+      <mat-button-toggle value="dist" matTooltip="The values of one feature in the two groups">Distribution</mat-button-toggle>
+    </mat-button-toggle-group>
+  </div>
+  <app-table [style.display]="resultView === 'table' ? null : 'none'" [data]="tableData" [indexColumnLabel]="'Feature'" [columnInfoOverrides]="columnInfoOverrides"
     [customActions]="customActions" [customActive]="activeShown" (customAction)="onCustomAction($event)"></app-table>
+  <app-contrast-z-plot *ngIf="resultView === 'z'" [rows]="zRows" [zStrong]="1.96" [selectedId]="distHighlight" mode="single"
+    (rowClicked)="plotFeature($event)"></app-contrast-z-plot>
+  <ng-container *ngIf="resultView === 'dist'"><ng-container *ngTemplateOutlet="distView"></ng-container></ng-container>
 </ng-container>
+</ng-container>
+
+<ng-container *ngIf="mode === 'sections'">
+  <div class="controls">
+    <div class="row">
+      <mat-form-field appearance="fill" class="wide">
+        <mat-label>Sections</mat-label>
+        <mat-select multiple [value]="sectionIds" (selectionChange)="setSections($event.value)">
+          <mat-option *ngFor="let d of allDatasets" [value]="d.id">{{ d.alias }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field appearance="fill">
+        <mat-label>Layer</mat-label>
+        <mat-select [value]="crossCategory" (selectionChange)="crossCategory = $event.value; crossResult = null"
+          [disabled]="!crossLayers.length" [matTooltip]="crossLayerDescription" matTooltipPosition="above" matTooltipShowDelay="400">
+          <mat-option *ngFor="let l of crossLayers" [value]="l.category">{{ l.label }}</mat-option>
+        </mat-select>
+      </mat-form-field>
+    </div>
+
+    <div *ngIf="sections.length" class="section-grid">
+      <div class="section-head">
+        <span>Section</span><span>Group by</span><span>Group 1</span><span></span><span>Group 2</span>
+      </div>
+      <div *ngFor="let sec of sections" class="section-row">
+        <span class="section-name" [matTooltip]="sec.alias">{{ sec.alias }}</span>
+        <ng-container *ngIf="sec.options; else secState">
+          <mat-select class="cell-select" [value]="sec.groupCol" (selectionChange)="onSectionGroupCol(sec, $event.value)" aria-label="Group by">
+            <mat-option *ngFor="let g of sec.options.groupings" [value]="g.column">{{ label(g.column) }}</mat-option>
+          </mat-select>
+          <mat-select class="cell-select" [value]="sec.group1" (selectionChange)="onSectionGroup(sec, 1, $event.value)"
+            placeholder="Pick" aria-label="Group 1">
+            <mat-option *ngFor="let l of sectionLevels(sec)" [value]="l.name">{{ l.name }} (n={{ l.n }})</mat-option>
+          </mat-select>
+          <span></span>
+          <mat-select class="cell-select" [value]="sec.group2" (selectionChange)="onSectionGroup(sec, 2, $event.value)"
+            placeholder="Pick" aria-label="Group 2">
+            <mat-option *ngFor="let l of sectionLevels(sec)" [value]="l.name">{{ l.name }} (n={{ l.n }})</mat-option>
+          </mat-select>
+        </ng-container>
+        <ng-template #secState>
+          <span class="section-state">{{ sec.loading ? 'Loading…' : sec.error }}</span>
+        </ng-template>
+      </div>
+    </div>
+
+    <div class="row checks">
+      <button mat-icon-button type="button" (click)="swapCross()" matTooltip="Swap group 1 and group 2 in every section"
+        [disabled]="!sections.length"><mat-icon>swap_horiz</mat-icon></button>
+      <mat-checkbox [checked]="crossAdjustDepth" (change)="crossAdjustDepth = $event.checked" [disabled]="!crossDepthAvailable || crossRunning"
+        [matTooltip]="crossDepthAvailable ? 'Adjust for sequencing depth in every section. Depth often differs between the classes, and not in the same direction in every section.' : 'Not every chosen section has a sequencing-depth column (n_counts / n_genes).'">
+        Adjust for sequencing depth
+      </mat-checkbox>
+      <mat-checkbox [checked]="crossAdjustComposition" (change)="crossAdjustComposition = $event.checked" [disabled]="!crossCompositionAvailable || crossRunning"
+        [matTooltip]="crossCompositionAvailable ? 'Adjust for the inferred cell-type composition in every section.' : 'Not every chosen section has a cell-type composition table.'">
+        Adjust for cell-type composition
+      </mat-checkbox>
+      <button mat-flat-button color="primary" type="button" (click)="runCross()" [disabled]="!canRunCross">Run contrast</button>
+    </div>
+    <div *ngIf="crossBlocker && !crossRunning" class="note">{{ crossBlocker }}</div>
+  </div>
+
+  <div *ngIf="crossRunning" class="hint"><mat-spinner diameter="18"></mat-spinner> Computing (spatial null in every section)…</div>
+  <div *ngIf="crossError" class="no-data">{{ crossError }}</div>
+
+  <ng-container *ngIf="crossResult && !crossRunning">
+    <div class="summary">
+      {{ crossResult.label }} ·
+      <span *ngFor="let sec of crossResult.sections; let last = last">
+        <span [matTooltip]="sec.label">{{ sec.label }}</span>: <strong>{{ sec.group1 }}</strong> ({{ sec.n1 }}) vs <strong>{{ sec.group2 }}</strong> ({{ sec.n2 }}){{ last ? '' : ' · ' }}
+      </span>
+      <div class="note">{{ crossNote }}</div>
+    </div>
+    <div class="view-toggle">
+      <mat-button-toggle-group [value]="resultView" (change)="setView($event.value)" aria-label="Result view">
+        <mat-button-toggle value="table" matTooltip="Every feature with its numbers">Table</mat-button-toggle>
+        <mat-button-toggle value="z" matTooltip="The z of every feature at a glance; click a row for its distribution">z plot</mat-button-toggle>
+        <mat-button-toggle value="dist" matTooltip="The values of one feature in the two groups">Distribution</mat-button-toggle>
+      </mat-button-toggle-group>
+    </div>
+    <app-table [style.display]="resultView === 'table' ? null : 'none'" [data]="crossTableData" [indexColumnLabel]="'Feature'" [columnInfoOverrides]="crossColumnInfo"
+      [cellClass]="crossCellClass" [cellTooltip]="crossCellTooltip" [countColumns]="crossCountColumns"
+      [customActions]="crossActions" [customActive]="activeShown" (customAction)="onCrossAction($event)"></app-table>
+    <app-contrast-z-plot *ngIf="resultView === 'z'" [rows]="zRows" [zStrong]="crossResult.z_strong" [selectedId]="distFeatureId" mode="sections"
+      (rowClicked)="plotFeature($event)"></app-contrast-z-plot>
+    <ng-container *ngIf="resultView === 'dist'"><ng-container *ngTemplateOutlet="distView"></ng-container></ng-container>
+  </ng-container>
+</ng-container>
+
+<ng-template #distView>
+  <div *ngIf="mode === 'sections'" class="dist-head">
+    <mat-form-field appearance="fill" class="wide">
+      <mat-label>Feature</mat-label>
+      <mat-select [value]="distFeatureId" (selectionChange)="onDistFeature($event.value)">
+        <mat-option *ngFor="let o of featureOptions; trackBy: trackOption" [value]="o.id">{{ o.label }}</mat-option>
+      </mat-select>
+    </mat-form-field>
+  </div>
+  <div *ngIf="distLoading" class="hint"><mat-spinner diameter="18"></mat-spinner> Loading the values…</div>
+  <div *ngIf="distError" class="no-data">{{ distError }}</div>
+  <!-- one section: the grid stays while the next page loads; across sections a new feature replaces the panels -->
+  <app-contrast-dist-plot *ngIf="!distError && distPanels.length && !(distLoading && mode === 'sections')" [panels]="distPanels"
+    [compact]="mode === 'single'" [highlightId]="mode === 'single' ? distHighlight : ''"></app-contrast-dist-plot>
+  <div *ngIf="mode === 'single' && result && distPanels.length" class="more">
+    <span>{{ distPanels.length }} of {{ result.features.length }} features, in the table's order.</span>
+    <button *ngIf="distMore > 0" type="button" class="link" (click)="moreDist()" [disabled]="distLoading">Show {{ distMore }} more</button>
+  </div>
+  <div *ngIf="distPanels.length" class="note">
+    <ng-container *ngIf="mode === 'single'; else sectionsNote">
+      Raw values, not adjusted for the covariates; the subtitle gives the adjusted z and q. Each feature has its own y-axis.
+    </ng-container>
+    <ng-template #sectionsNote>
+      Raw values, not adjusted for the covariates; the subtitle gives the adjusted z and partial r.
+      <ng-container *ngIf="distPanels.length > 1">Each section has its own y-axis: the contrast is tested within a section.</ng-container>
+    </ng-template>
+    Violin: kernel density; box: quartiles, whiskers to 1.5 IQR. Group colours as on the map.
+  </div>
+</ng-template>

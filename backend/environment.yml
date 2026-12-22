@@ -1,0 +1,27 @@
+# Pinned serving environment for the SWARM FastAPI backend (mirrors local swarm-dev).
+# Usage: mamba env create -f backend/environment.yml
+name: swarm-dev
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - fastapi=0.165.2
+  - uvicorn=0.55.0
+  - pydantic=2.14.4
+  - python-multipart=0.0.34
+  - python-dotenv=1.2.4
+  - simplejson=4.3.0
+  - numpy=2.5.5
+  - pandas=3.1.2
+  - scipy=1.18.1
+  - scikit-learn=1.9.1
+  - scanpy=1.12.5
+  - anndata=0.13.5
+  - h5py=3.16.0
+  - pyarrow=26.0.1
+  - geopandas=1.2.1
+  - dask=2026.11.0
+  - pip
+  - pip:
+      - fastapi-sessions==0.3.2
+      - geojson==3.3.0

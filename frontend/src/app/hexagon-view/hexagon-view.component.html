@@ -1,5 +1,15 @@
-<div class="map-container-wrapper" [id]="isCompare ? 'compare-map-container' : 'main-map-container'">
+<div class="map-container-wrapper" [id]="isCompare ? 'compare-map-container' : 'main-map-container'"
+  [class.map-resized]="isMapSizeCustom" [class.map-resizing]="isMapResizing" [style.--map-w]="mapSize.w + 'px'" [style.--map-h]="mapSize.h + 'px'">
   <div #hexbinContainer [id]="isCompare ? 'hexbin-compare' : 'hexbin'"></div>
+
+  <!-- Grip in the frame's bottom-right corner: drag to resize the map freely (Shift: keep proportions), double click to
+       restore 480 x 480 px. The map keeps the tissue's proportions and fills the frame's shape (see updateViewBox). -->
+  <div class="map-resize-grip" role="slider" tabindex="0" aria-label="Map size" aria-orientation="horizontal"
+    [attr.aria-valuenow]="mapSize.w" [attr.aria-valuetext]="mapSize.w + ' by ' + mapSize.h + ' pixels'" aria-valuemin="280"
+    matTooltip="Drag to resize the map (Shift: keep proportions; double click: default size)"
+    matTooltipPosition="above" (pointerdown)="onMapGripDown($event)" (pointermove)="onMapGripMove($event)"
+    (pointerup)="onMapGripUp($event)" (pointercancel)="onMapGripUp($event)" (dblclick)="resetMapSize()"
+    (keydown)="onMapGripKey($event)"></div>
 
   <!-- Imaging-based data (Xenium / MERFISH): how to open the zoom window, and what the sampling means. -->
   <div *ngIf="isImagingMap" class="imaging-map-hint" [attr.id]="isCompare ? 'imaging-hint-compare' : 'imaging-hint'"
@@ -119,7 +129,7 @@
   </div>
 </div>
 
-<div class="view-controls-wrapper" [class.compare-controls]="isCompare">
+<div class="view-controls-wrapper" [class.compare-controls]="isCompare" [style.--map-w]="mapSize.w + 'px'">
   <!-- Row 1: Dropdowns & Info buttons -->
   <div class="row-container">
     <div class="field-with-info">
@@ -139,7 +149,8 @@
       </mat-form-field>
     </div>
 
-    <div class="field-with-info outline-by-field">
+    <!-- Not offered for imaging-based maps (Xenium / MERFISH): single cells, no spot lattice to outline. -->
+    <div *ngIf="!isImagingMap" class="field-with-info outline-by-field">
       <mat-form-field appearance="fill" [id]="isCompare ? null : 'outline-by-property'">
         <mat-label>Outline by</mat-label>
         <mat-select [ngModel]="outlineBy" (ngModelChange)="onOutlineByChange($event)" [disabled]="isInitializing"

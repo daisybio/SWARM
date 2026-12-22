@@ -104,8 +104,16 @@ def _load_external_counts(path: str, want: np.ndarray):
             shape = tuple(m["shape"][:])                          # genes x spots
             X = sp.csc_matrix((m["data"][:], m["indices"][:], m["indptr"][:]), shape=shape).T.tocsr()
             bc = np.asarray([b.decode() for b in m["barcodes"][:]], dtype=object)
-        else:                                                     # h5ad
-            X = _read_matrix(g["raw"]["X"] if "raw" in g and "X" in g["raw"] else g["X"])
+        else:                                                     # h5ad: first of raw/X, layers/counts, layers/raw_counts, X with counts
+            X = None
+            for where in ("raw/X", "layers/counts", "layers/raw_counts", "X"):
+                if where in g:
+                    cand = _read_matrix(g[where])
+                    if _is_counts(cand):
+                        X = cand
+                        break
+            if X is None:
+                raise SystemExit(f"--counts h5ad {path} holds no integer counts in raw/X, layers/counts, layers/raw_counts or X")
             bc = _barcodes(g)
     if not _is_counts(X):
         raise SystemExit(f"--counts matrix in {path} does not hold integer counts")

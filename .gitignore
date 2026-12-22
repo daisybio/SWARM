@@ -105,7 +105,6 @@ yarn-error.log
 !.vscode/launch.json
 !.vscode/extensions.json
 .history/*
-.claude
 
 # Miscellaneous
 .angular/cache
@@ -133,39 +132,10 @@ backend/calc_multiome_scores/calc_multiome_scores_test.ipynb
 
 .vscode/
 
-# Claude Code state seed (local only, contains credentials)
-.devcontainer/.claude-state-seed/
-
-# Markdown: only README files are tracked (README.md, README_*.md, ... at any level).
-# All other notes (CLAUDE.md, DEVELOPER.md, design decisions, research write-ups, claims,
-# paper drafts, prompts) stay local and never reach the repo.
-*.md
-!*README*.md
-
-# Superseded by download_example_data.sh
-/get_example_data.sh
-
-# Internal material stays local until the pre-publication release (Lena, 2026-11-19):
-# use-case and paper analyses, QA scripts, reports, slide decks, editor and backup files.
-/use_cases/
-/checkfiles/
-/reports/
-/backend/scripts/xenium_pdx/
-/backend/scripts/*usecase*/
-/backend/scripts/mapping_critique*/
-/backend/scripts/gbm_grn_marker_check/
-/backend/scripts/heart_projection_control.py
-/backend/scripts/heart_avn_boundary_gradient.py
-/gene_category_overlaps*.ipynb
-/heart_*.json
-*.pptx
-*.ppt
-*.docx
-*.xlsx
-*.code-workspace
-*.backup
-/wget-log
-/new_idea.html
+# Use cases: only the scripts are tracked, not their outputs
+/use_cases/**/results/
+/use_cases/**/figures/
+!/use_cases/gbm/analysis/resources/*.csv
 
 # local dev launcher settings
 .launch.local

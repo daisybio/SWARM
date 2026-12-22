@@ -6,8 +6,8 @@ library(BSgenome.Hsapiens.UCSC.hg38)
 library(patchwork)
 library(ggplot2)
 
-# Rscript global_motif_analysis.R --in_path /nfs/.../healthy_breast_preprocessed.rds --out_path /nfs/.../healthy_breast_motif_analysis.rds
-# Rscript global_motif_analysis.R --i /nfs/.../healthy_breast_preprocessed.rds --o /nfs/.../healthy_breast_motif_analysis.rds
+# Rscript global_motif_analysis.R --in_path /path/to/healthy_breast_preprocessed.rds --out_path /path/to/healthy_breast_motif_analysis.rds
+# Rscript global_motif_analysis.R --i /path/to/healthy_breast_preprocessed.rds --o /path/to/healthy_breast_motif_analysis.rds
 
 
 #' Add JASPAR2024 motifs to a Seurat/Signac object
