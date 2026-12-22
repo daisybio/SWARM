@@ -2277,7 +2277,7 @@ export class HexagonPlotComponent implements OnInit, OnDestroy, AfterViewInit {
             if (availableObsCols.length && !availableObsCols.includes(this.selectedDgeaObsCol)) {
               this.selectedDgeaObsCol = availableObsCols[0];
             }
-            this.dgeaReady = !!this.meta?.['dgea']?.['cell_type'];
+            this.dgeaReady = !!this.meta?.['dgea']?.[this.selectedDgeaObsCol];
             if (this.dgeaReady) {
               this.initDgeaSelection(false);
             }
