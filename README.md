@@ -4,6 +4,10 @@
 
 SWARM (Spatial Transcriptomics Webtool for Analysis of Regulation on a Map) is a code-free web tool for studying gene regulation in spatial transcriptomics data. It shows regulatory scores computed on the measured data and on mapped single-cell or multiome data as layers of one tissue map, and compares RNA-based regulatory activity with chromatin accessibility.
 
+![SWARM feature overview](swarm_overview.png)
+
+*Top: score layers per spot, with the data they come from. Bottom: analyses that work on every layer. M is the Tangram mapping of cells or nuclei to spots.*
+
 - **Use it online:** <https://daisybio.ls.tum.de/swarm/>
 - **Analyse your own data:** run [SWARM-Nextflow](https://github.com/daisybio/SWARM-Nextflow), then open the result folder in SWARM (see [Self-hosting](#self-hosting))
 - **Reproduce the paper:** see [use_cases](use_cases/README.md)
