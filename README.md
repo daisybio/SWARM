@@ -2,28 +2,24 @@
 
 # SWARM
 
-SWARM is a web tool for exploring gene regulation in spatial transcriptomics data. It shows gene expression, transcription factor and pathway activity, regulons, ceRNA modules, ligand-receptor pairs, motif accessibility and footprints on the tissue, and tests them between groups of spots and along spatial gradients.
+SWARM (Spatial Transcriptomics Webtool for Analysis of Regulation on a Map) is a code-free web tool for studying gene regulation in spatial transcriptomics data. It shows regulatory scores computed on the measured data and on mapped single-cell or multiome data as layers of one tissue map, and compares RNA-based regulatory activity with chromatin accessibility.
 
-- Hosted instance with example datasets: <https://daisybio.ls.tum.de/swarm/>
-- Pipeline that computes the results shown here: [daisybio/SWARM-Nextflow](https://github.com/daisybio/SWARM-Nextflow)
-- Code to reproduce the use cases of the paper: [use_cases](use_cases/README.md)
+- **Use it online:** <https://daisybio.ls.tum.de/swarm/>
+- **Analyse your own data:** run [SWARM-Nextflow](https://github.com/daisybio/SWARM-Nextflow), then open the result folder in SWARM (see [Self-hosting](#self-hosting))
+- **Reproduce the paper:** see [use_cases](use_cases/README.md)
 
-![Overview](overview.png)
+## What it shows
 
-## Development
+| Tab | Content |
+|---|---|
+| Cell & Cluster | annotations and cell type composition, clusters, neighbourhood enrichment, co-occurrence, further attributes |
+| Gene & Pathway Activity | gene expression, PROGENy pathway activity, differential expression, **Group Contrast**, **Spatial Gradient** |
+| Regulatory Activity (RNA) | transcription factor activity and regulon scores, edge evidence, ceRNA module activity (SPONGE) |
+| ATAC / Multiome | motif activity (chromVAR), Tn5 footprints, evaluation of TF-target edges against chromatin data |
+| Cell–Cell Communication | ligand-receptor pairs and programs (LIANA+) |
+| Spatial Correlation | spatial correlation between two features |
 
-`launch.sh` starts the backend (port 3000) and the frontend (port 4200) with live reload; the conda environment it needs is described at the top of the script.
-
-```sh
-bash launch.sh
-```
-
-To start them separately:
-
-```sh
-python backend/main.py          # backend
-cd frontend && npm install && npm start   # frontend
-```
+**Group Contrast** compares two groups of spots within a section or across sections, and **Spatial Gradient** follows features with the distance to a region. Both test against spatial null models and can adjust for sequencing depth and cell type composition. Two maps can be compared side by side. Tabs without data in a dataset are disabled.
 
 ## Self-hosting
 
@@ -59,22 +55,23 @@ SWARM runs as two Docker containers (`docker-compose.yml`). `swarm-backend` is t
 **Settings** (in a `.env` file next to `docker-compose.yml`). Leave `SWARM_REGISTRY` at its default (`true`): `false` is only for development (`launch.sh`).
 - `SWARM_CPU_LIMIT`, `SWARM_MEM_LIMIT`: the resource limits of the backend container (defaults 8 CPUs and 32g).
 
-`backend/data` is mounted read-only into the container, so the app never changes your files. `backend/data` is gitignored, so `git pull` doesn't touch it either. For local development without Docker, see **Development** above.
+`backend/data` is mounted read-only into the container, so the app never changes your files. `backend/data` is gitignored, so `git pull` doesn't touch it either. For local development without Docker, see [Development](#development).
 
-## Uploading results
-
-SWARM shows the results of the [SWARM Nextflow pipeline](https://github.com/daisybio/SWARM-Nextflow), which does all computation. The pipeline writes one folder per sample and stage to `<outdir>/swarm_outputs/<sample>_<stage>/`. To show your own results, place such a folder in `backend/data/` as described under **Self-hosting**.
+### Browser upload
 
 The backend can also receive result folders from the browser (`backend/pipeline_upload.py`); the **Upload results** button for it is hidden in the web app and can be enabled in `frontend/src/app/app.component.html`. An upload is a result folder, `swarm_outputs/` itself, or a `.zip` / `.tar.gz` of them, and is seen only by the browser session that sent it. Limits: 5000 MB as sent (`SWARM_MAX_UPLOAD_MB`, and `client_max_body_size` in `nginx.conf`), 20000 MB unpacked (`SWARM_MAX_UNPACKED_MB`) and 20000 files (`SWARM_MAX_UPLOAD_FILES`).
 
 ## Data format
 
-The pipeline writes this format. The list below is for datasets prepared in another way: counts and scores are read from an AnnData file.
+SWARM-Nextflow writes this format, so you only need it for datasets prepared in another way. Counts and scores are read from an AnnData file.
+
+<details>
+<summary>Where each result is stored</summary>
 
 - **Counts**
   - Stored in `anndata.X`
 - **Observations (per Spot)**
-  - Stored in `anndata.obs` (all observation columns will be shown, so make sure to clean your anndata before upload). 
+  - Stored in `anndata.obs` (all columns are shown in the app, so remove those you do not need).
 - **Clustering**
   - Save the Leiden clustering for Leiden-based scores in `anndata.obs["leiden"]`
 - **Gene-wise scores**
@@ -114,6 +111,9 @@ The pipeline writes this format. The list below is for datasets prepared in anot
   - GSVA: stored in `anndata.obsm["spongeffects_GSVA_scores_{sponge|genie3}"]` as DataFrames with regulators as columns.
   - ssGSEA: stored in `anndata.obsm["spongeffects_ssGSEA_scores_{sponge|genie3}"]` as DataFrames with regulators as columns.
   - Viper: stored in `anndata.obsm["viper_scores_genie3"]` as DataFrame with regulators as columns.
+- **Motif activity** (chromVAR)
+  - Spot scores: `anndata.obsm["chromvar_spot_scores"]`, spots x motifs, with the motif IDs in `anndata.uns["chromvar_motifs"]` and the motif-to-TF names in `anndata.uns["chromvar_motif_tf"]`.
+  - Differential motif activity: `anndata.uns["diff_motif_activity_top_motifs"]`, one table per comparison.
 - **DGEA**
   - Stored in the GeoJSON metadata under `meta["dgea"]`: for each grouping column, the levels, group sizes and, per comparison, the marker table and heatmap values. The pipeline computes it; `backend/scripts/backfill_dgea_grouping.py` adds further grouping columns.
 - **Tangram**
@@ -143,21 +143,38 @@ The pipeline writes this format. The list below is for datasets prepared in anot
     - MLM score: stored in `adata.obsm["pathway_activity_score_mlm"]` as DataFrame with pathways as columns.
     - MLM p-adjusted value: stored in `adata.obsm["pathway_activity_padj_mlm"]` as DataFrame with pathways as columns.
 
-We furthermore use GRNs computed using sponge and genie3, both CSV-formatted.
-
-Genie:
+Networks are CSV files. GENIE3 / GRNBoost2:
 
 ```csv
 regulatoryGene,targetGene,weight
 FOXM1,KIF20A,0.06364686682258
 ```
 
-Sponge:
+SPONGE:
 
 ```csv
 geneA,geneB,df,cor,pcor,mscor,p.val,p.adj
 ENSG00000182141,ENSG00000258630,1,0.121684631317227,0.0764637550413806,0.0452208762758468,0.029426,0.519790968019617
 ```
+
+</details>
+
+## Development
+
+`launch.sh` starts the backend (port 3000) and the frontend (<http://localhost:4201>) with live rebuild. It needs `backend/.env` (step 2 of [Self-hosting](#self-hosting)), Node.js and the conda environment described at the top of the script.
+
+```sh
+cd frontend && npm install && cd ..
+bash launch.sh
+```
+
+To start them separately, run `python main.py` in `backend/` and `npm start` in `frontend/` (<http://localhost:4200>).
+
+| Folder | Content |
+|---|---|
+| `backend/` | FastAPI server, see [backend/README.md](backend/README.md) |
+| `frontend/` | Angular app |
+| `use_cases/` | scripts of the paper use cases |
 
 ## License
 
